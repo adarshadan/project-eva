@@ -584,7 +584,7 @@ class Endpointer:
 
     def __init__(self, rate, width, chunk, threshold, *, preroll=1.0, start=0.15, pause=1.3, short_pause=2.0,
                  short_speech=1.2, tail=0.5, limit=20.0, min_speech=0.2, cap=1200.0, adapt=True,
-                 turn=None, turn_check_pause=None, turn_done=None, turn_max_wait=None):
+                 turn=None, turn_check_pause=None, turn_wait_below=None, turn_max_wait=None):
         self.rate = rate
         self.width, self.sec = width, chunk / float(rate)
         self.base = float(threshold)
@@ -600,8 +600,11 @@ class Endpointer:
         self.tail_n = max(1, int(round(tail / self.sec)))
         self.limit, self.min_speech = limit, min_speech
         self.turn = turn
-        self.turn_check_pause = float(getattr(config, "TURN_CHECK_PAUSE", 0.35) if turn_check_pause is None else turn_check_pause)
-        self.turn_done = float(getattr(config, "TURN_DONE", 0.5) if turn_done is None else turn_done)
+        # 2026-11-29 review of WO-006: the model must only ever make her WAIT LONGER, never end a turn sooner
+        # than the pause rule -- on this PC it scored "how many minutes" 0.97 (finished) and "how many minutes
+        # are there in 3 hours" 0.02 (unfinished), and ending turns on it split requests in two.
+        self.turn_check_pause = float(getattr(config, "TURN_CHECK_PAUSE", 0.6) if turn_check_pause is None else turn_check_pause)
+        self.turn_wait_below = float(getattr(config, "TURN_WAIT_BELOW", 0.3) if turn_wait_below is None else turn_wait_below)
         self.turn_max_wait = float(getattr(config, "TURN_MAX_WAIT", 3.0) if turn_max_wait is None else turn_max_wait)
         self._turn_workers = 0
         self._turn_workers_lock = threading.Lock()
@@ -666,7 +669,8 @@ class Endpointer:
         req = {"done": threading.Event(), "prob": None}
         self._turn_req = req
         self._turn_started_at = time.monotonic()
-        speech_end = max(1, len(self.frames) - max(0, self.silent - 1))
+        # the speech plus 0.2 s of the pause after it (how the model was trained: a VAD stop of 0.2 s)
+        speech_end = max(1, len(self.frames) - self.silent + max(1, int(round(0.2 / self.sec))))
         frames_copy = list(self.frames[:speech_end])
         turn, rate = self.turn, self.rate
 
@@ -728,28 +732,24 @@ class Endpointer:
         needed = self.short_pause if self.speech < self.short_speech else self.pause
         old_rule = "short_pause" if self.speech < self.short_speech else "pause"
         if self.turn is not None:
-            if self.silent * self.sec >= self.turn_max_wait:
+            silence = self.silent * self.sec
+            if silence >= self.turn_max_wait:
                 return self._finish_phrase(rule="max_wait")
-            if not self._pause_asked and self.silent * self.sec >= self.turn_check_pause and self.speech >= 0.3:
+            if not self._pause_asked and silence >= self.turn_check_pause and self.speech >= 0.3:
                 self._pause_asked = True
                 self._turn_asked_count += 1
                 self._turn_decision = None
                 self._start_turn_check()
-            if self._pause_asked and self._turn_decision is None and self._turn_req is not None:
-                if self._turn_req["done"].is_set():
-                    prob = self._turn_req["prob"]
-                    if prob is not None:
-                        self._turn_probs.append(round(float(prob), 3))
-                        if prob >= self.turn_done:
-                            self._turn_decision = "done"
-                            return self._finish_phrase(rule="turn")
-                        self._turn_decision = "wait"
-                    else:
-                        self._turn_decision = "fallback"
-                elif time.monotonic() - self._turn_started_at >= 0.3:
+            if self._pause_asked and self._turn_decision is None and self._turn_req is not None \
+                    and self._turn_req["done"].is_set():
+                prob = self._turn_req["prob"]
+                if prob is None:
                     self._turn_decision = "fallback"
-            use_old = (self._turn_decision == "fallback") or (not self._pause_asked and self.speech < 0.3)
-            if use_old and self.silent * self.sec >= needed:
+                else:
+                    self._turn_probs.append(round(float(prob), 3))
+                    self._turn_decision = "wait" if prob < self.turn_wait_below else "go"
+            # the pause rule decides as before; only a clear "not finished" keeps her listening longer
+            if silence >= needed and self._turn_decision != "wait":
                 return self._finish_phrase(rule=old_rule)
         else:
             if self.silent * self.sec >= needed:
@@ -1030,7 +1030,7 @@ _HEADSET = ("headset", "hands-free", "handsfree", "buds", "airpods", "earbuds", 
 _chosen = {"index": None, "name": "?"}
 
 
-def _pick_input_device(devices=None, wanted=None):
+def _pick_input_device(devices=None, wanted=None, exclude=()):
     """Which microphone to listen to. 2026-10-28 live: the person spoke into OPPO earbuds (level ~9000) while
     Eva listened to the laptop's built-in array (Windows' default input, level 65-114) -- she heard nothing.
     config.STT_INPUT_DEVICE: "auto" (a connected headset or earbuds first, else the default) or part of a
@@ -1056,7 +1056,7 @@ def _pick_input_device(devices=None, wanted=None):
         if pick is None:
             log.warning(f"No microphone matching {wanted!r}; using auto")
     if pick is None:
-        pick = next(((i, n) for i, n in devices if any(h in n.lower() for h in _HEADSET)), None)
+        pick = next(((i, n) for i, n in devices if any(h in n.lower() for h in _HEADSET) and n not in exclude), None)
     _chosen.update(index=pick[0] if pick else None, name=pick[1] if pick else "the Windows default")
     return _chosen["index"]
 
@@ -1112,6 +1112,14 @@ def start_always_listening(on_heard, on_error=None):
         if _calibration["energy"] is None:
             with _mic as source:
                 room, gate = calibrate(source)
+            # 2026-11-29 23:37: the OPPO earbuds were picked and gave pure silence ("room 0") -- she heard
+            # nothing all session. A real microphone is never exactly silent: try the next one once.
+            if room < 1 and _chosen["index"] is not None:
+                silent = _chosen["name"]
+                log.warning(f"Microphone {silent!r} gives no sound at all (room 0) -- trying another microphone")
+                _mic = sr.Microphone(device_index=_pick_input_device(exclude=(silent,)))
+                with _mic as source:
+                    room, gate = calibrate(source)
             _recognizer.energy_threshold = gate
             _calibration["energy"] = gate
             _calibration["room"] = room

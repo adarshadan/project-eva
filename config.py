@@ -531,10 +531,12 @@ REPLAY_SCREENSHOTS = True
 REPLAY_KEEP = 10
 
 # WO-006: Turn detection (turn_detect.py)
-STT_TURN_DETECT = True
-TURN_CHECK_PAUSE = 0.35
-TURN_DONE = 0.5
-TURN_MAX_WAIT = 3.0
+# Off until a live test shows it helps: replayed on 20 phrases of 2026-11-29 the model was right only about
+# half the time on this microphone. When on, it can only make her wait longer (never end a turn sooner).
+STT_TURN_DETECT = False
+TURN_CHECK_PAUSE = 0.6      # silence before the model is asked
+TURN_WAIT_BELOW = 0.3       # below this "finished" probability she keeps listening ...
+TURN_MAX_WAIT = 3.0         # ... up to this much silence
 
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

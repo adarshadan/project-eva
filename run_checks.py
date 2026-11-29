@@ -7626,19 +7626,18 @@ def safe_update_with_health_check_and_rollback():
 
 
 def she_waits_until_you_have_finished():
-    """WO-006: Endpointer asks a turn detector at short pauses, keeps listening when unfinished,
-    falls back cleanly when None or slow, always ends at TURN_MAX_WAIT, and never blocks feed()."""
+    """WO-006 (reworked 2026-11-29): the turn model may only make her WAIT LONGER at a pause; it never ends a
+    turn sooner than the pause rule. Off by default; a None, slow or hung model changes nothing; 3 s of
+    silence always ends the turn; feed() never blocks; a silent microphone (room 0) is swapped once."""
     import array
     import math
     import threading
     import config
     import voice
 
-    assert config.STT_TURN_DETECT is True
-    assert config.TURN_CHECK_PAUSE == 0.35
-    assert config.TURN_DONE == 0.5
-    assert config.TURN_MAX_WAIT == 3.0
-    assert "turn_detect.DETECTOR" in _source("voice")
+    assert config.STT_TURN_DETECT is False          # off until a live test shows it helps
+    assert config.TURN_CHECK_PAUSE == 0.6 and config.TURN_WAIT_BELOW == 0.3 and config.TURN_MAX_WAIT == 3.0
+    assert not hasattr(config, "TURN_DONE")
 
     rate, chunk = 16000, 1024
 
@@ -7650,99 +7649,87 @@ def she_waits_until_you_have_finished():
         data = b"".join(parts)
         return [data[i:i + chunk * 2] for i in range(0, len(data) - chunk * 2 + 1, chunk * 2)]
 
-    def feed_sync(stream, *, turn=None, wait_reply=True, on_asked=None):
+    def run(stream, turn=None, wait_reply=True, on_asked=None):
         ep = voice.Endpointer(rate, 2, chunk, threshold=300, turn=turn)
-        out = []
-        asked_seen = 0
+        out, asked = [], 0
         for idx, c in enumerate(stream):
             p = ep.feed(c)
-            if ep._turn_asked_count > asked_seen:
-                asked_seen = ep._turn_asked_count
+            if ep._turn_asked_count > asked:
+                asked = ep._turn_asked_count
                 if on_asked:
                     on_asked(ep)
                 elif wait_reply and ep._turn_req is not None:
                     ep._turn_req["done"].wait(timeout=1.0)
             if p:
-                out.append((idx, len(p) / (rate * 2.0), dict(ep.meta)))
+                out.append((idx, round(len(p) / (rate * 2.0), 4), dict(ep.meta)))
         return out
 
-    # (a) low probability at the first pause, high at the second -> one phrase containing both parts
-    class FakeSeq:
-        def __init__(self, probs):
-            self.probs = list(probs)
-            self.calls = 0
+    class Fixed:
+        def __init__(self, *probs):
+            self.probs, self.calls, self.lengths = list(probs), 0, []
 
         def complete(self, pcm16, sr):
-            i = self.calls
+            assert sr == rate and pcm16
+            self.lengths.append(len(pcm16) / (rate * 2.0))
+            p = self.probs[min(self.calls, len(self.probs) - 1)]
             self.calls += 1
-            assert sr == rate and len(pcm16) > 0
-            return self.probs[i] if i < len(self.probs) else 0.9
+            return p
 
-    seq = FakeSeq([0.15, 0.85])
-    stream_a = chunks(tone(1.0, 40), tone(1.4, 4000), tone(1.6, 40), tone(0.8, 4000), tone(1.5, 40))
-    got_a = feed_sync(stream_a, turn=seq)
-    assert len(got_a) == 1, f"expected 1 combined phrase, got {got_a}"
-    assert got_a[0][1] >= 1.4 + 1.6 + 0.8, f"phrase too short: {got_a}"
-    assert got_a[0][2]["turn_rule"] == "turn" and got_a[0][2]["turn_pauses"] == 2
-    assert got_a[0][2]["turn_probs"] == [0.15, 0.85]
+    # a 1.6 s thinking pause, then the rest of the request
+    paused = chunks(tone(1.0, 40), tone(1.4, 4000), tone(1.6, 40), tone(0.8, 4000), tone(3.5, 40))
+    old = run(paused)
+    assert len(old) == 2, old                                    # the pause rule alone splits it
 
-    # (b) detector returns None -> same result as today (turn=None)
-    class FakeNone:
+    # (a) "not finished" at the pause -> one phrase with both parts
+    unfinished = Fixed(0.1, 0.9)
+    got = run(paused, unfinished)
+    assert len(got) == 1 and got[0][1] >= 1.4 + 1.6 + 0.8, got
+    assert got[0][2]["turn_probs"] == [0.1, 0.9] and got[0][2]["turn_rule"] == "pause", got
+    # the model hears the speech plus about 0.2 s of the pause (its training format)
+    assert 1.4 + 0.15 <= unfinished.lengths[0] - 1.0 <= 1.4 + 0.35, unfinished.lengths
+
+    # (b) "finished" can never end a turn sooner than the pause rule: identical to no model at all
+    for turn in (Fixed(0.99), Fixed(0.5)):
+        assert [g[:2] for g in run(paused, turn)] == [o[:2] for o in old]
+
+    # (c) no model / a model that returns None / one that never answers -> exactly today's behaviour
+    class Hang:
+        ev = threading.Event()
+
         def complete(self, pcm16, sr):
-            return None
-
-    stream_b = chunks(tone(1.0, 40), tone(1.5, 4000), tone(1.6, 40), tone(1.0, 4000), tone(2.5, 40))
-    got_old = feed_sync(stream_b, turn=None)
-    got_none = feed_sync(stream_b, turn=FakeNone())
-    assert [(i, round(s, 4)) for i, s, _ in got_none] == [(i, round(s, 4)) for i, s, _ in got_old], (got_none, got_old)
-
-    # (c) detector that never answers -> finishes by the old rule
-    hang_ev = threading.Event()
-
-    class FakeHang:
-        def complete(self, pcm16, sr):
-            hang_ev.wait(timeout=5.0)
-            return 0.9
-
-    stream_c = chunks(tone(1.0, 40), tone(1.5, 4000), tone(2.0, 40))
-    got_c_old = feed_sync(stream_c, turn=None)
-    try:
-        got_c = feed_sync(stream_c, turn=FakeHang(), on_asked=lambda ep: time.sleep(0.32))
-    finally:
-        hang_ev.set()
-    assert len(got_c) == 1 and got_c[0][0] == got_c_old[0][0], (got_c, got_c_old)
-    assert got_c[0][2]["turn_rule"] == "pause", got_c[0][2]
-
-    # (d) 3 s silence always finishes
-    class FakeLow:
-        def complete(self, pcm16, sr):
+            Hang.ev.wait(5.0)
             return 0.05
+    try:
+        hung = run(paused, Hang(), on_asked=lambda ep: None)
+    finally:
+        Hang.ev.set()
+    for got_x in (run(paused, Fixed(None)), hung):
+        assert [g[:2] for g in got_x] == [o[:2] for o in old], (got_x, old)
 
-    stream_d = chunks(tone(1.0, 40), tone(1.5, 4000), tone(3.5, 40))
-    got_d = feed_sync(stream_d, turn=FakeLow())
+    # (d) still "not finished" after 3 s of silence -> the turn ends anyway
+    long_pause = chunks(tone(1.0, 40), tone(1.5, 4000), tone(4.0, 40))
+    got_d = run(long_pause, Fixed(0.01))
     assert len(got_d) == 1 and got_d[0][2]["turn_rule"] == "max_wait", got_d
 
-    # (e) feed() returns within 5 ms per chunk with a detector that sleeps 1 s
-    done_ev = threading.Event()
-
-    class FakeSlow:
+    # (e) feed() never waits for the model
+    class Slow:
         def complete(self, pcm16, sr):
             time.sleep(1.0)
-            done_ev.set()
-            return 0.9
-
-    ep_e = voice.Endpointer(rate, 2, chunk, threshold=300, turn=FakeSlow())
-    stream_e = chunks(tone(1.0, 40), tone(1.5, 4000), tone(2.0, 40))
-    max_dt = 0.0
-    for c in stream_e:
+            return 0.1
+    ep = voice.Endpointer(rate, 2, chunk, threshold=300, turn=Slow())
+    worst = 0.0
+    for c in chunks(tone(1.0, 40), tone(1.5, 4000), tone(2.0, 40)):
         t0 = time.perf_counter()
-        ep_e.feed(c)
-        dt = time.perf_counter() - t0
-        if dt > max_dt:
-            max_dt = dt
-    assert max_dt < 0.005, f"feed() blocked for {max_dt*1000:.2f} ms"
-    done_ev.wait(timeout=2.0)
+        ep.feed(c)
+        worst = max(worst, time.perf_counter() - t0)
+    assert worst < 0.005, f"feed() blocked for {worst * 1000:.2f} ms"
 
+    # (f) a silent microphone is passed over once (2026-11-29 23:37: OPPO earbuds, room 0)
+    devs = [(1, "Microphone Array (Realtek(R) Au"), (5, "Headset (OPPO Enco Buds3 Pro+)")]
+    assert voice._pick_input_device(devs, "auto") == 5
+    assert voice._pick_input_device(devs, "auto", exclude=("Headset (OPPO Enco Buds3 Pro+)",)) is None
+    src = _source("voice")
+    assert "gives no sound at all (room 0)" in src and "exclude=(silent,)" in src
 
 for label, fn in [("the animation pose follows the task (tool and skill both map to real poses)",
                    animation_follows_the_task),
