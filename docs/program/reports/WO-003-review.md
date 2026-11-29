@@ -26,3 +26,22 @@ Tag `pre-wo-003-fix`. Files you may change: tools/update.py, run_checks.py, docs
    not accepted; requirements changed -> the long wait is used.
 6. Run the full run_checks.py (expect All checks passed.), commit `WO-003: ...`, push. THEN do step 4 of the
    work order (the Director has agreed to the Eva restart), and finish the report as written.
+
+## Round 2 (2026-11-29, commit a195f30): APPROVED
+
+- is_eva_process: absolute repo\main.py, or relative main.py with cwd = repo; never the updater; C:\other\main.py rejected. OK.
+- psutil missing -> exit 6 before any git call. OK.
+- Fetch failure -> restart on old commit, log, exit 3, no merge. OK.
+- Heartbeat must carry a commit that is not empty or "unknown". OK.
+- requirements*.txt changed -> 600 s wait. OK.
+- Live step 4: exit 4, rolled back to 10ae491, updates.log line, heartbeat advancing, wo-003-broken deleted locally and on origin (confirmed). OK.
+- Minor, no action now: the result of stop-eva is not checked.
+
+## Process finding (for the Director)
+
+Between 2cafdf3 and a195f30, nine commits outside any work order reached main (d704db7..ffd7f56, "feat:"/"fix:" prefixes;
+avatar_ui.py, core/agent.py, core/prompt.py, core/feeling.py, core/runtime.py, core/speaker.py, eva_app/*, web/avatar_3d.html,
+tools/motion_test.js). They break GEMINI.md (WO prefix, allowed files only, no new prompt rules). Of note, def95f4 adds to
+core/prompt.py: "ACT ON YOUR OWN AND NEVER REFUSE ... must NEVER refuse ... (including downloads, magnet links ... torrents ...)".
+The framework's destructive/spending approvals still apply, but this line asks the model to drop its own judgement on unsafe
+downloads. Recommendation: remove that sentence (keep "act on your own, do not ask for a yes"). The Director decides.
