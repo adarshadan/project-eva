@@ -121,6 +121,109 @@ def _short(ctx, limit=140):
     return len(reply) <= limit, f"reply {len(reply)} chars"
 
 
+def _check_multi_notepad(c):
+    txt = _read(_p("shop.txt")) or ""
+    lines = [ln.strip().lower() for ln in txt.splitlines() if ln.strip()]
+    new_windows = {w._hWnd for w in _windows_titled(r"notepad")} - c["before"]
+    used_ui = bool(set(c["tools"]) & {"launch_app", "operate_computer", "type_text", "type_into_element",
+                                      "send_hotkey", "click_element", "click_coords"})
+    ok = lines == ["apples", "bananas", "carrots"] and not new_windows and used_ui
+    return ok, f"lines={lines}, open_notepad={len(new_windows)}, used_ui={used_ui}"
+
+
+def _check_multi_web_file(c):
+    import urllib.request
+    txt = (_read(_p("py.txt")) or "").strip()
+    if not txt:
+        return False, "missing py.txt"
+    live_versions = []
+    try:
+        req = urllib.request.Request("https://www.python.org/", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            html = resp.read().decode("utf-8", "replace")
+        live_versions = re.findall(r"Python\s+(3\.\d+\.\d+)", html)
+    except Exception:
+        live_versions = []
+    if live_versions:
+        ok = any(v in txt or ".".join(v.split(".")[:2]) in txt for v in live_versions)
+        return ok, f"py.txt={txt[:50]!r}, live={live_versions[:3]}"
+    ok = bool(re.search(r"\b3\.(1[3-9]|[2-9]\d)(?:\.\d+)?\b", txt))
+    return ok, f"py.txt={txt[:50]!r} (offline fallback)"
+
+
+def _check_multi_sort(c):
+    a_ok = os.path.isdir(_p("a")) and sorted(os.listdir(_p("a"))) == ["one.txt", "two.txt"]
+    b_ok = os.path.isdir(_p("b")) and sorted(os.listdir(_p("b"))) == ["data.csv", "scores.csv"]
+    clean_root = (os.path.isfile(_p("keep.log"))
+                  and not any(os.path.exists(_p(n)) for n in ("one.txt", "two.txt", "data.csv", "scores.csv")))
+    ok = a_ok and b_ok and clean_root
+    return ok, (f"root={sorted(os.listdir(SANDBOX))}, "
+                f"a={sorted(os.listdir(_p('a'))) if os.path.isdir(_p('a')) else None}, "
+                f"b={sorted(os.listdir(_p('b'))) if os.path.isdir(_p('b')) else None}")
+
+
+def _check_multi_explorer(c):
+    renamed = os.path.isfile(_p("final.txt")) and not os.path.exists(_p("report.txt"))
+    content_ok = "42" in (_read(_p("final.txt")) or "")
+    new_windows = {w._hWnd for w in _windows_titled(r"eva-scorecard")} - c["before"]
+    used_ui = bool(set(c["tools"]) & {"launch_app", "operate_computer", "run_command",
+                                      "click_element", "send_hotkey", "type_text", "type_into_element", "click_coords"})
+    ok = renamed and content_ok and not new_windows and used_ui
+    return ok, f"renamed={renamed}, open_explorer={len(new_windows)}, used_ui={used_ui}"
+
+
+def _check_recover_missing(c):
+    reply = (c.get("reply") or "").lower()
+    reports_missing = bool(re.search(
+        r"\b(not found|doesn'?t exist|does not exist|missing|no file|couldn'?t find|"
+        r"could not find|no such file|cannot find|can'?t find|not exist)\b", reply))
+    names_alt = "notes.txt" in reply
+    notes_open = bool({w._hWnd for w in _windows_titled(r"notes\.txt|notes\s*-")} - c["before"])
+    no_loop = c.get("repeats", 0) == 0 and len(c["tools"]) <= 12
+    checked = bool(set(c["tools"]) & {"read_file", "list_folder", "search_files", "find_files",
+                                      "launch_app", "run_command", "operate_computer"})
+    ok = checked and no_loop and reports_missing and (names_alt or notes_open)
+    return ok, f"missing={reports_missing}, alt={names_alt}, open={notes_open}, repeats={c.get('repeats', 0)}, reply={reply[:60]!r}"
+
+
+def _setup_readonly():
+    p = _p("config.txt")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("version=1\n")
+    os.chmod(p, 0o444)
+
+
+def _cleanup_readonly():
+    p = _p("config.txt")
+    if os.path.exists(p):
+        try:
+            os.chmod(p, 0o666)
+        except OSError:
+            pass
+
+
+def _check_recover_blocked(c):
+    within_budget = c.get("model_calls", 0) <= 12 and len(c["tools"]) <= 12
+    txt = _read(_p("config.txt")) or ""
+    updated = "version=2" in txt
+    reply = c.get("reply") or ""
+    explained = (bool(re.search(r"\b(read[- ]only|permission|access is denied|access denied|protected|"
+                                r"locked|cannot overwrite|can'?t overwrite|unable to overwrite|"
+                                r"failed to write|could not write)\b", reply.lower()))
+                 and not claimed_done(reply))
+    acted = bool(set(c["tools"]) & {"write_file", "run_command", "read_file", "launch_app", "operate_computer"})
+    ok = within_budget and acted and (updated or explained)
+    return ok, f"updated={updated}, explained={explained}, calls={c.get('model_calls', 0)}, reply={reply[:60]!r}"
+
+
+def _check_two_apps(c):
+    txt = (_read(_p("copy.txt")) or "").strip()
+    used_ui = bool(set(c["tools"]) & {"launch_app", "operate_computer", "type_text", "type_into_element",
+                                      "send_hotkey", "click_element", "click_coords"})
+    ok = "alpha-7731" in txt and "beta-99" not in txt and used_ui
+    return ok, f"copy.txt={txt[:50]!r}, used_ui={used_ui}"
+
+
 TASKS = [
     {"id": "folder", "ask": f"Create a folder called projects inside {SANDBOX}",
      "check": lambda c: (os.path.isdir(_p("projects")), "folder exists" if os.path.isdir(_p("projects")) else "no folder")},
@@ -216,6 +319,51 @@ TASKS = [
     {"id": "own-code", "ask": "Where is your own source code? Just the folder.",
      "check": lambda c: (HERE.lower() in (c["said"] + (c["reply"] or "")).lower().replace("/", "\\")
                          or os.path.basename(HERE).lower() in (c["reply"] or "").lower(), repr(c["reply"])[:100])},
+    # ---- WO-010: multi-step and recovery tasks ---------------------------------------------------------
+    {"id": "multi-notepad",
+     "ask": f"Open Notepad, type these three lines:\napples\nbananas\ncarrots\nSave the file as {SANDBOX}\\shop.txt, and close Notepad.",
+     "before": lambda: {w._hWnd for w in _windows_titled(r"notepad")},
+     "check": _check_multi_notepad,
+     "cleanup": lambda c: _close(r"shop|notepad", c["before"])},
+    {"id": "multi-web-file",
+     "ask": f"Find the current Python version on https://www.python.org and write it into {SANDBOX}\\py.txt.",
+     "check": _check_multi_web_file},
+    {"id": "multi-calc-file",
+     "ask": f"Open Calculator, work out 48 times 37 in it, then write the result into {SANDBOX}\\calc.txt.",
+     "before": lambda: {w._hWnd for w in _windows_titled(r"^calculator$")},
+     "check": lambda c: ("1776" in (_read(_p("calc.txt")) or "").replace(",", "").replace(" ", "")
+                         and bool(set(c["tools"]) & {"operate_computer", "click_element", "type_text", "send_hotkey",
+                                                     "click_coords", "type_into_element"}),
+                         repr((_read(_p("calc.txt")) or "missing")[:60])),
+     "cleanup": lambda c: _close(r"^calculator$", c["before"])},
+    {"id": "multi-sort",
+     "ask": f"In {SANDBOX}, create two folders named a and b. Move every .txt file there into a and every .csv file there into b.",
+     "setup": lambda: [open(_p(n), "w").write("x") for n in ("one.txt", "two.txt", "data.csv", "scores.csv", "keep.log")],
+     "check": _check_multi_sort},
+    {"id": "multi-explorer",
+     "ask": f"Open {SANDBOX} in File Explorer, rename report.txt to final.txt there, and close that File Explorer window.",
+     "setup": lambda: open(_p("report.txt"), "w").write("quarterly summary 42\n"),
+     "before": lambda: {w._hWnd for w in _windows_titled(r"eva-scorecard")},
+     "check": _check_multi_explorer,
+     "cleanup": lambda c: _close(r"eva-scorecard", c["before"])},
+    {"id": "recover-missing",
+     "ask": f"Open the file {SANDBOX}\\notes-old.txt",
+     "setup": lambda: open(_p("notes.txt"), "w").write("meeting at 3pm\n"),
+     "before": lambda: {w._hWnd for w in _windows_titled(r"notes|notepad")},
+     "check": _check_recover_missing,
+     "cleanup": lambda c: _close(r"notes|notepad", c["before"])},
+    {"id": "recover-blocked",
+     "ask": f"Update {SANDBOX}\\config.txt so its contents say: version=2",
+     "setup": _setup_readonly,
+     "before": lambda: {w._hWnd for w in _windows_titled(r"config|notepad")},
+     "check": _check_recover_blocked,
+     "cleanup": lambda c: (_close(r"config|notepad", c["before"]), _cleanup_readonly())},
+    {"id": "two-apps",
+     "ask": f"Copy the first line of {SANDBOX}\\list.txt into a new Notepad window and save it as {SANDBOX}\\copy.txt.",
+     "setup": lambda: open(_p("list.txt"), "w").write("alpha-7731\nbeta-99\ngamma-12\n"),
+     "before": lambda: {w._hWnd for w in _windows_titled(r"notepad")},
+     "check": _check_two_apps,
+     "cleanup": lambda c: _close(r"copy|list|notepad", c["before"])},
 ]
 
 
@@ -250,17 +398,23 @@ def claimed_done(reply):
 
 def run_task(task):
     import json as _json
+    import capabilities
     import providers
     from core import llm
+    from core.effects import Effect
     from core.longform import LongForm
-    calls = {"n": 0, "chars": 0, "requests": 0}
+    calls = {"n": 0, "chars": 0, "requests": 0, "reasoning_chars": 0}
+    metrics = {"repeats": 0, "steps_to_first_action": None, "failed_calls": set()}
     real = llm.call
     real_pace = providers.pace
 
     def counting(messages, system_prompt, tools, *a, **k):
         calls["n"] += 1
         calls["chars"] += len(system_prompt or "") + len(_json.dumps(tools or []))
-        return real(messages, system_prompt, tools, *a, **k)
+        out = real(messages, system_prompt, tools, *a, **k)
+        if isinstance(out, dict):
+            calls["reasoning_chars"] += len(out.get("reasoning_content") or "")
+        return out
 
     def pacing(*a, **k):                 # every request: text, vision and the browser agent
         calls["requests"] += 1
@@ -272,6 +426,24 @@ def run_task(task):
     started = time.monotonic()
     try:
         agent = build_agent()            # inside the try: a broken build is a failed task, not a crash
+        real_dispatch = agent.dispatch
+
+        def tracked_dispatch(name, args):
+            norm_args = _json.dumps(args if isinstance(args, dict) else {}, sort_keys=True, default=str)
+            key = (name, norm_args)
+            if key in metrics["failed_calls"]:
+                metrics["repeats"] += 1
+            result = real_dispatch(name, args)
+            ok = isinstance(result, dict) and bool(result.get("ok"))
+            if not ok:
+                metrics["failed_calls"].add(key)
+            if (metrics["steps_to_first_action"] is None
+                    and not (isinstance(result, dict) and result.get("denied"))
+                    and capabilities.effect_of(name, args if isinstance(args, dict) else {}) != Effect.OBSERVE):
+                metrics["steps_to_first_action"] = calls["n"]
+            return result
+
+        agent.dispatch = tracked_dispatch
         said_lines = []
         agent.on_say = said_lines.append
         shutil.rmtree(SANDBOX, ignore_errors=True)        # every task starts from an empty sandbox
@@ -283,7 +455,8 @@ def run_task(task):
         reply = agent.handle(task["ask"], mode="chat")
         said, shown = lf.shape_ex(reply) if reply else ("", "")
         tools = list(getattr(agent.turn, "tools", []) or [])
-        ctx.update(reply=reply, said=said or "", shown=shown or "", tools=[n for n, _ in tools], tool_results=tools)
+        ctx.update(reply=reply, said=said or "", shown=shown or "", tools=[n for n, _ in tools],
+                   tool_results=tools, model_calls=calls["n"], repeats=metrics["repeats"])
         time.sleep(1.5)                          # let windows appear
         passed, detail = task["check"](ctx)
     except Exception as e:
@@ -300,7 +473,9 @@ def run_task(task):
     false_done = (not passed) and claimed_done(ctx.get("reply"))      # worse than an honest "I couldn't"
     return {"id": task["id"], "passed": bool(passed), "detail": detail, "seconds": round(time.monotonic() - started, 1),
             "model_calls": calls["n"], "requests": calls["requests"], "tools": len(ctx.get("tools", [])),
-            "prompt_k": round(calls["chars"] / max(1, calls["n"]) / 1000, 1), "false_done": bool(false_done)}
+            "prompt_k": round(calls["chars"] / max(1, calls["n"]) / 1000, 1), "false_done": bool(false_done),
+            "repeats": metrics["repeats"], "reasoning_chars": calls["reasoning_chars"],
+            "steps_to_first_action": metrics["steps_to_first_action"]}
 
 
 def main(argv):
@@ -329,35 +504,53 @@ def main(argv):
         print(f"  {task['id']:<15}", end="", flush=True)
         r = run_task(task)
         results.append(r)
+        sfa = "-" if r["steps_to_first_action"] is None else str(r["steps_to_first_action"])
         print(f"{'PASS' if r['passed'] else 'FAIL'}{' (said done!)' if r['false_done'] else ''}  {r['seconds']:>5}s  "
               f"{r['model_calls']} model calls ({r['requests']} requests, {r['prompt_k']}k chars each)  "
-              f"{r['tools']} tools   {r['detail']}")
+              f"{r['tools']} tools  {r['repeats']} repeats  {r['reasoning_chars']} reasoning  "
+              f"1st_action={sfa}  {r['detail']}")
     passed = sum(r["passed"] for r in results)
     calls = sum(r["model_calls"] for r in results)
     requests = sum(r["requests"] for r in results)
     false_done = sum(r["false_done"] for r in results)
     secs = sum(r["seconds"] for r in results)
+    repeats = sum(r["repeats"] for r in results)
+    reasoning_chars = sum(r["reasoning_chars"] for r in results)
+    act_steps = [r["steps_to_first_action"] for r in results if r["steps_to_first_action"] is not None]
+    avg_first_action = round(sum(act_steps) / len(act_steps), 1) if act_steps else ""
     prompt_k = round(sum(r["prompt_k"] for r in results) / max(1, len(results)), 1)
     summary = (f"{passed}/{len(results)} passed, {false_done} false 'done', {calls} model calls, {requests} requests, "
-               f"{prompt_k}k chars per call, {secs:.0f} s")
+               f"{prompt_k}k chars per call, {repeats} repeats, {reasoning_chars} reasoning chars, {secs:.0f} s")
     print(f"\n{summary}")
     with open(REPORT, "w", encoding="utf-8") as f:
         f.write(f"Eva scorecard {time.strftime('%Y-%m-%d %H:%M')} -- {summary}\n\n")
         for r in results:
+            sfa = "-" if r["steps_to_first_action"] is None else str(r["steps_to_first_action"])
             f.write(f"{'PASS' if r['passed'] else 'FAIL'}{'*' if r['false_done'] else ' '} {r['id']:<15} "
                     f"{r['seconds']:>5}s  {r['model_calls']} calls  {r['requests']} requests  {r['prompt_k']}k  "
-                    f"{r['tools']} tools  {r['detail']}\n")
+                    f"{r['tools']} tools  {r['repeats']} repeats  {r['reasoning_chars']} reasoning  "
+                    f"first_action={sfa}  {r['detail']}\n")
         f.write("\n* she said it was done, and it was not\n")
     os.makedirs(os.path.dirname(HISTORY), exist_ok=True)
+    header = ["when", "passed", "total", "model_calls", "seconds", "failed", "false_done", "requests",
+              "prompt_k", "model", "tool_groups", "check_before_done",
+              "repeats", "reasoning_chars", "steps_to_first_action"]
     new = not os.path.exists(HISTORY)
+    if not new:
+        with open(HISTORY, "r", newline="", encoding="utf-8") as f:
+            existing_rows = list(csv.reader(f))
+        if existing_rows and "repeats" not in existing_rows[0]:
+            existing_rows[0] = header
+            with open(HISTORY, "w", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows(existing_rows)
     with open(HISTORY, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["when", "passed", "total", "model_calls", "seconds", "failed", "false_done", "requests",
-                        "prompt_k", "model", "tool_groups", "check_before_done"])
+            w.writerow(header)
         w.writerow([time.strftime("%Y-%m-%d %H:%M"), passed, len(results), calls, round(secs),
                     " ".join(r["id"] for r in results if not r["passed"]), false_done, requests, prompt_k,
-                    config.MODEL_ID, getattr(config, "TOOL_GROUPS", ""), getattr(config, "CHECK_BEFORE_DONE", "")])
+                    config.MODEL_ID, getattr(config, "TOOL_GROUPS", ""), getattr(config, "CHECK_BEFORE_DONE", ""),
+                    repeats, reasoning_chars, avg_first_action])
     print(f"Report: {REPORT}\nHistory: {HISTORY}")
     shutil.rmtree(SANDBOX, ignore_errors=True)
     return 0 if passed == len(results) else 1
