@@ -666,7 +666,8 @@ class Endpointer:
         req = {"done": threading.Event(), "prob": None}
         self._turn_req = req
         self._turn_started_at = time.monotonic()
-        frames_copy = list(self.frames)
+        speech_end = max(1, len(self.frames) - max(0, self.silent - 1))
+        frames_copy = list(self.frames[:speech_end])
         turn, rate = self.turn, self.rate
 
         def _run():

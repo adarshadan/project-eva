@@ -160,12 +160,20 @@ class TurnDetector:
             if usable <= 0:
                 return None
 
-            audio = np.frombuffer(pcm16[:usable], dtype=np.int16).astype(np.float32) / 32768.0
+            raw = pcm16[:usable]
             if int(rate) != SAMPLE_RATE:
-                n_out = max(1, int(round(len(audio) * SAMPLE_RATE / float(rate))))
-                x_old = np.linspace(0.0, 1.0, len(audio), endpoint=False)
-                x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
-                audio = np.interp(x_new, x_old, audio).astype(np.float32)
+                try:
+                    import audioop
+                    raw, _ = audioop.ratecv(raw, 2, 1, int(rate), SAMPLE_RATE, None)
+                    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                except ImportError:
+                    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    n_out = max(1, int(round(len(audio) * SAMPLE_RATE / float(rate))))
+                    x_old = np.linspace(0.0, 1.0, len(audio), endpoint=False)
+                    x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+                    audio = np.interp(x_new, x_old, audio).astype(np.float32)
+            else:
+                audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
             max_samples = MAX_SECONDS * SAMPLE_RATE
             if len(audio) > max_samples:
