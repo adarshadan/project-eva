@@ -18,3 +18,4 @@ eva-scorecard.txt
 *.before-split
 tools/*.txt
 .claude/
+*.onnx

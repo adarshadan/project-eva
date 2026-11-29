@@ -35,4 +35,7 @@ pywin32; sys_platform == "win32"
 # Finding text on screen with Windows' own OCR (screen_text.py) -- the first way she looks for things.
 winocr; sys_platform == "win32"
 nvidia-riva-client      # speech recognition with NVIDIA's free recognisers (stt_nvidia.py)
+# Semantic turn detection (turn_detect.py): Pipecat Smart Turn v3.2 ONNX + WhisperFeatureExtractor
+onnxruntime
+transformers
 
