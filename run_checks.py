@@ -127,6 +127,17 @@ print("\nTool wiring")
 from eva_app.startup import BOUND_AT_STARTUP
 
 
+
+# The machine running the checks is not under test. On GitHub's Windows runner the window in front belongs
+# to an administrator service, so every simulated click/type was refused as "an administrator window" and
+# four checks failed on every push (2026-11-29). Checks see ordinary windows unless a check says otherwise
+# (the elevation check sets its own and restores this).
+try:
+    import core.elevation as _elevation
+    _elevation.window_elevated = lambda hwnd: False
+except Exception as _e:
+    print(f"(elevation stub not installed: {_e})")
+
 def _sample_args(tool):
     return {k: (1 if v.get("type") == "integer" else "x") for k, v in tool.params.items()}
 
