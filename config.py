@@ -530,5 +530,11 @@ REPLAY_FAILED_TASKS = True
 REPLAY_SCREENSHOTS = True
 REPLAY_KEEP = 10
 
+# WO-006: Turn detection (turn_detect.py)
+STT_TURN_DETECT = True
+TURN_CHECK_PAUSE = 0.35
+TURN_DONE = 0.5
+TURN_MAX_WAIT = 3.0
+
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

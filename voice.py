@@ -583,7 +583,9 @@ class Endpointer:
     feed(chunk) -> the bytes of a finished phrase, or None."""
 
     def __init__(self, rate, width, chunk, threshold, *, preroll=1.0, start=0.15, pause=1.3, short_pause=2.0,
-                 short_speech=1.2, tail=0.5, limit=20.0, min_speech=0.2, cap=1200.0, adapt=True):
+                 short_speech=1.2, tail=0.5, limit=20.0, min_speech=0.2, cap=1200.0, adapt=True,
+                 turn=None, turn_check_pause=None, turn_done=None, turn_max_wait=None):
+        self.rate = rate
         self.width, self.sec = width, chunk / float(rate)
         self.base = float(threshold)
         self.thr = float(threshold)
@@ -597,6 +599,12 @@ class Endpointer:
         self.pause, self.short_pause, self.short_speech = pause, short_pause, short_speech
         self.tail_n = max(1, int(round(tail / self.sec)))
         self.limit, self.min_speech = limit, min_speech
+        self.turn = turn
+        self.turn_check_pause = float(getattr(config, "TURN_CHECK_PAUSE", 0.35) if turn_check_pause is None else turn_check_pause)
+        self.turn_done = float(getattr(config, "TURN_DONE", 0.5) if turn_done is None else turn_done)
+        self.turn_max_wait = float(getattr(config, "TURN_MAX_WAIT", 3.0) if turn_max_wait is None else turn_max_wait)
+        self._turn_workers = 0
+        self._turn_workers_lock = threading.Lock()
         # 2026-11-10: the person's own loudness, learnt from phrases that were understood (VoiceLevel).
         # With it, a sound far below their voice neither opens a phrase nor counts as one.
         self.voice_level = None
@@ -607,6 +615,12 @@ class Endpointer:
     def _reset(self):
         self.frames, self.loud, self.silent, self.speech, self.active = [], 0, 0, 0.0, False
         self.levels = []
+        self._pause_asked = False
+        self._turn_req = None
+        self._turn_started_at = 0.0
+        self._turn_decision = None
+        self._turn_probs = []
+        self._turn_asked_count = 0
 
     def _gate(self):
         if self.voice_level:
@@ -621,9 +635,13 @@ class Endpointer:
         v = sorted(levels)
         return float(v[min(len(v) - 1, int(len(v) * 0.9))])
 
-    def _finish(self, out, speech):
+    def _finish(self, out, speech, rule=None):
         level = self.loudness(self.levels)
-        self.meta = dict(self.meta, level=int(level))
+        extra = {}
+        if self.turn is not None:
+            extra = {"turn_pauses": self._turn_asked_count, "turn_probs": list(self._turn_probs),
+                     "turn_rule": rule or "pause"}
+        self.meta = dict(self.meta, level=int(level), **extra)
         self._reset()
         if speech < self.min_speech:
             return None
@@ -633,6 +651,35 @@ class Endpointer:
             log.info(f"A faint sound (level {level:.0f}, the voice is about {self.voice_level:.0f}) -- not a phrase")
             return None
         return out
+
+    def _finish_phrase(self, rule=None):
+        keep = len(self.frames) - self.silent + self.tail_n
+        out, speech = b"".join(self.frames[:keep]), self.speech
+        return self._finish(out, speech, rule=rule)
+
+    def _start_turn_check(self):
+        with self._turn_workers_lock:
+            if self._turn_workers >= 2:
+                self._turn_decision = "fallback"
+                return
+            self._turn_workers += 1
+        req = {"done": threading.Event(), "prob": None}
+        self._turn_req = req
+        self._turn_started_at = time.monotonic()
+        frames_copy = list(self.frames)
+        turn, rate = self.turn, self.rate
+
+        def _run():
+            try:
+                req["prob"] = turn.complete(b"".join(frames_copy), rate)
+            except Exception:
+                req["prob"] = None
+            finally:
+                req["done"].set()
+                with self._turn_workers_lock:
+                    self._turn_workers -= 1
+
+        threading.Thread(target=_run, name="eva-turn-check", daemon=True).start()
 
     def feed(self, buf):
         e = _rms(buf, self.width)
@@ -671,18 +718,48 @@ class Endpointer:
         if e > self._gate() * 0.75:                      # hysteresis: trailing-off words still count
             self.speech += self.sec
             self.silent = 0
+            if self._pause_asked:
+                self._pause_asked = False
+                self._turn_req = None
+                self._turn_decision = None
         else:
             self.silent += 1
         needed = self.short_pause if self.speech < self.short_speech else self.pause
-        if self.silent * self.sec >= needed:
-            keep = len(self.frames) - self.silent + self.tail_n
-            out, speech = b"".join(self.frames[:keep]), self.speech
-            return self._finish(out, speech)
+        old_rule = "short_pause" if self.speech < self.short_speech else "pause"
+        if self.turn is not None:
+            if self.silent * self.sec >= self.turn_max_wait:
+                return self._finish_phrase(rule="max_wait")
+            if not self._pause_asked and self.silent * self.sec >= self.turn_check_pause and self.speech >= 0.3:
+                self._pause_asked = True
+                self._turn_asked_count += 1
+                self._turn_decision = None
+                self._start_turn_check()
+            if self._pause_asked and self._turn_decision is None and self._turn_req is not None:
+                if self._turn_req["done"].is_set():
+                    prob = self._turn_req["prob"]
+                    if prob is not None:
+                        self._turn_probs.append(round(float(prob), 3))
+                        if prob >= self.turn_done:
+                            self._turn_decision = "done"
+                            return self._finish_phrase(rule="turn")
+                        self._turn_decision = "wait"
+                    else:
+                        self._turn_decision = "fallback"
+                elif time.monotonic() - self._turn_started_at >= 0.3:
+                    self._turn_decision = "fallback"
+            use_old = (self._turn_decision == "fallback") or (not self._pause_asked and self.speech < 0.3)
+            if use_old and self.silent * self.sec >= needed:
+                return self._finish_phrase(rule=old_rule)
+        else:
+            if self.silent * self.sec >= needed:
+                return self._finish_phrase(rule=old_rule)
         if len(self.frames) * self.sec >= self.limit:
             out = b"".join(self.frames)
             log.warning(f"Speech reached the {self.limit:g} s limit and was cut there (config.STT_PHRASE_TIME_LIMIT)")
             tail = self.frames[-self.tail_n:]
-            self.meta = dict(self.meta, level=int(self.loudness(self.levels)))
+            extra = ({"turn_pauses": self._turn_asked_count, "turn_probs": list(self._turn_probs), "turn_rule": "limit"}
+                     if self.turn is not None else {})
+            self.meta = dict(self.meta, level=int(self.loudness(self.levels)), **extra)
             self._reset()
             self.active, self.frames, self.speech = True, list(tail), self.sec   # the rest goes on, unclipped
             return out
@@ -825,13 +902,19 @@ class _ContinuousListener:
     def _capture_stream(self, s, stream):
         """The microphone read without a break; Endpointer decides where phrases start and end."""
         rate, width, chunk = s.SAMPLE_RATE, s.SAMPLE_WIDTH, s.CHUNK
+        turn = None
+        if getattr(config, "STT_TURN_DETECT", True):
+            import turn_detect
+            turn = turn_detect.DETECTOR
         ep = Endpointer(rate, width, chunk, self.r.energy_threshold,
                         preroll=getattr(config, "STT_PREROLL_SECONDS", 1.0),
                         start=config.STT_PHRASE_THRESHOLD, pause=config.STT_PAUSE_THRESHOLD,
                         short_pause=getattr(config, "STT_SHORT_PHRASE_PAUSE", 2.0),
                         tail=min(config.STT_NON_SPEAKING_DURATION, 0.6),
-                        limit=self.limit or 30, cap=config.STT_MAX_ENERGY_THRESHOLD)
-        log.info(f"Microphone: continuous capture, {rate} Hz, gate {ep.thr:.0f}, run-up {ep.ring.maxlen * ep.sec:.1f} s")
+                        limit=self.limit or 30, cap=config.STT_MAX_ENERGY_THRESHOLD,
+                        turn=turn)
+        log.info(f"Microphone: continuous capture, {rate} Hz, gate {ep.thr:.0f}, "
+                 f"run-up {ep.ring.maxlen * ep.sec:.1f} s, turn_detect={'on' if turn else 'off'}")
         _capture_state["started"] = True
         for fn in list(_capture_state["hooks"]):
             try:
@@ -860,6 +943,9 @@ class _ContinuousListener:
                 seconds = len(phrase) / float(rate * width)
                 audio = sr.AudioData(phrase, rate, width)
                 audio.eva_meta = dict(ep.meta, seconds=round(seconds, 2))
+                if turn is not None:
+                    log.info(f"Turn: {seconds:.1f} s, pauses={audio.eva_meta.get('turn_pauses', 0)}, "
+                             f"probs={audio.eva_meta.get('turn_probs', [])}, rule={audio.eva_meta.get('turn_rule', '?')}")
                 if audio.eva_meta.get("clipped_start"):
                     log.warning("The voice was already there at the start of the 1 s run-up -- the first sound "
                                 "of this phrase may be cut (raise STT_PREROLL_SECONDS)")
