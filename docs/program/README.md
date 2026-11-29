@@ -15,9 +15,12 @@ The Director relays "WO-xxx ready" to the Program Manager; nothing else is neede
 | WO-001B | Repair the two checks broken on 11-14/15 | A1 | APPROVED 2026-11-15 (caf7df3): all checks pass |
 | WO-002 | `--selftest`: prove a build can start before it is used | A1 | APPROVED 2026-11-15 (673bae3) after one fix round |
 | WO-003 | Safe update with health check and automatic rollback | A1 | APPROVED (a195f30; live rollback proven, exit 4) |
-| WO-004 | Fast unit tests (pytest) beside run_checks.py | A1 | ON HOLD (Director to confirm order: voice WO-006 and task engine first) |
-| WO-005 | CI run on every push to main | A1 | ISSUED (after 004) |
-| WO-010.. | Task engine (A2): issued when A1 is approved | A2 | not issued |
+| WO-004 | Fast unit tests (pytest) beside run_checks.py | A1 | ISSUED, lane A |
+| WO-005 | CI run on every push to main | A1 | ISSUED, lane A (after 004) |
+| WO-006 | Turn detection: she waits until I have finished | B2 | ISSUED, lane B |
+| WO-007 | Instant barge-in while she speaks | B2 | lane B, issued after 006 |
+| WO-010 | Multi-step scorecard (measure loops and overthinking) | A2 | ISSUED, lane C |
+| WO-011.. | Task engine: plan, act, verify, change method | A2 | issued after 010 |
 | WO-020.. | Reflexes and request scheduler (A3) | A3 | not issued |
 | WO-030.. | Nervous system + world model, eyes (B0, B1) | B | not issued |
 
