@@ -7625,6 +7625,125 @@ def safe_update_with_health_check_and_rollback():
             up.wait_for_heartbeat = orig_wait
 
 
+def she_waits_until_you_have_finished():
+    """WO-006: Endpointer asks a turn detector at short pauses, keeps listening when unfinished,
+    falls back cleanly when None or slow, always ends at TURN_MAX_WAIT, and never blocks feed()."""
+    import array
+    import math
+    import threading
+    import config
+    import voice
+
+    assert config.STT_TURN_DETECT is True
+    assert config.TURN_CHECK_PAUSE == 0.35
+    assert config.TURN_DONE == 0.5
+    assert config.TURN_MAX_WAIT == 3.0
+    assert "turn_detect.DETECTOR" in _source("voice")
+
+    rate, chunk = 16000, 1024
+
+    def tone(seconds, amp):
+        n = int(seconds * rate)
+        return array.array("h", (int(amp * math.sin(i * 0.3)) for i in range(n))).tobytes()
+
+    def chunks(*parts):
+        data = b"".join(parts)
+        return [data[i:i + chunk * 2] for i in range(0, len(data) - chunk * 2 + 1, chunk * 2)]
+
+    def feed_sync(stream, *, turn=None, wait_reply=True, on_asked=None):
+        ep = voice.Endpointer(rate, 2, chunk, threshold=300, turn=turn)
+        out = []
+        asked_seen = 0
+        for idx, c in enumerate(stream):
+            p = ep.feed(c)
+            if ep._turn_asked_count > asked_seen:
+                asked_seen = ep._turn_asked_count
+                if on_asked:
+                    on_asked(ep)
+                elif wait_reply and ep._turn_req is not None:
+                    ep._turn_req["done"].wait(timeout=1.0)
+            if p:
+                out.append((idx, len(p) / (rate * 2.0), dict(ep.meta)))
+        return out
+
+    # (a) low probability at the first pause, high at the second -> one phrase containing both parts
+    class FakeSeq:
+        def __init__(self, probs):
+            self.probs = list(probs)
+            self.calls = 0
+
+        def complete(self, pcm16, sr):
+            i = self.calls
+            self.calls += 1
+            assert sr == rate and len(pcm16) > 0
+            return self.probs[i] if i < len(self.probs) else 0.9
+
+    seq = FakeSeq([0.15, 0.85])
+    stream_a = chunks(tone(1.0, 40), tone(1.4, 4000), tone(1.6, 40), tone(0.8, 4000), tone(1.5, 40))
+    got_a = feed_sync(stream_a, turn=seq)
+    assert len(got_a) == 1, f"expected 1 combined phrase, got {got_a}"
+    assert got_a[0][1] >= 1.4 + 1.6 + 0.8, f"phrase too short: {got_a}"
+    assert got_a[0][2]["turn_rule"] == "turn" and got_a[0][2]["turn_pauses"] == 2
+    assert got_a[0][2]["turn_probs"] == [0.15, 0.85]
+
+    # (b) detector returns None -> same result as today (turn=None)
+    class FakeNone:
+        def complete(self, pcm16, sr):
+            return None
+
+    stream_b = chunks(tone(1.0, 40), tone(1.5, 4000), tone(1.6, 40), tone(1.0, 4000), tone(2.5, 40))
+    got_old = feed_sync(stream_b, turn=None)
+    got_none = feed_sync(stream_b, turn=FakeNone())
+    assert [(i, round(s, 4)) for i, s, _ in got_none] == [(i, round(s, 4)) for i, s, _ in got_old], (got_none, got_old)
+
+    # (c) detector that never answers -> finishes by the old rule
+    hang_ev = threading.Event()
+
+    class FakeHang:
+        def complete(self, pcm16, sr):
+            hang_ev.wait(timeout=5.0)
+            return 0.9
+
+    stream_c = chunks(tone(1.0, 40), tone(1.5, 4000), tone(2.0, 40))
+    got_c_old = feed_sync(stream_c, turn=None)
+    try:
+        got_c = feed_sync(stream_c, turn=FakeHang(), on_asked=lambda ep: time.sleep(0.32))
+    finally:
+        hang_ev.set()
+    assert len(got_c) == 1 and got_c[0][0] == got_c_old[0][0], (got_c, got_c_old)
+    assert got_c[0][2]["turn_rule"] == "pause", got_c[0][2]
+
+    # (d) 3 s silence always finishes
+    class FakeLow:
+        def complete(self, pcm16, sr):
+            return 0.05
+
+    stream_d = chunks(tone(1.0, 40), tone(1.5, 4000), tone(3.5, 40))
+    got_d = feed_sync(stream_d, turn=FakeLow())
+    assert len(got_d) == 1 and got_d[0][2]["turn_rule"] == "max_wait", got_d
+
+    # (e) feed() returns within 5 ms per chunk with a detector that sleeps 1 s
+    done_ev = threading.Event()
+
+    class FakeSlow:
+        def complete(self, pcm16, sr):
+            time.sleep(1.0)
+            done_ev.set()
+            return 0.9
+
+    ep_e = voice.Endpointer(rate, 2, chunk, threshold=300, turn=FakeSlow())
+    stream_e = chunks(tone(1.0, 40), tone(1.5, 4000), tone(2.0, 40))
+    max_dt = 0.0
+    for c in stream_e:
+        t0 = time.perf_counter()
+        ep_e.feed(c)
+        dt = time.perf_counter() - t0
+        if dt > max_dt:
+            max_dt = dt
+    assert max_dt < 0.005, f"feed() blocked for {max_dt*1000:.2f} ms"
+    done_ev.wait(timeout=2.0)
+
+
 for label, fn in [("the animation pose follows the task (tool and skill both map to real poses)",
                    animation_follows_the_task),
                   ("the agent drives the activity pose: thinking -> per tool -> idle",
@@ -7728,7 +7847,9 @@ for label, fn in [("the animation pose follows the task (tool and skill both map
                    ("selftest proves build healthy and catches unimportable modules",
                     selftest_proves_build_healthy),
                    ("safe update refuses dirty tree, rolls back on failure, and logs",
-                    safe_update_with_health_check_and_rollback)]:
+                    safe_update_with_health_check_and_rollback),
+                   ("she waits until you have finished (turn detection, WO-006)",
+                    she_waits_until_you_have_finished)]:
     check(label, fn)
 
 print()
