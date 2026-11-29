@@ -7550,8 +7550,23 @@ def safe_update_with_health_check_and_rollback():
     assert up.is_eva_process(["python", "main.py"], repo_dummy, repo_dummy) is True
     assert up.is_eva_process(["python", abs_main], r"C:\other", repo_dummy) is True
     assert up.is_eva_process(["python", "main.py"], r"C:\other", repo_dummy) is False
+    assert up.is_eva_process(["python", r"C:\other\main.py"], repo_dummy, repo_dummy) is False
     assert up.is_eva_process(["python", r"tools\update.py"], repo_dummy, repo_dummy) is False
     assert up.is_eva_process(["python", "tools/update.py"], repo_dummy, repo_dummy) is False
+
+    # (e2) psutil missing -> returns 6 before fetching anything
+    saved_psutil = sys.modules.get("psutil", ...)
+    sys.modules["psutil"] = None
+    calls_no_psutil = []
+    try:
+        res_np = up.update(run=lambda cmd, **kw: calls_no_psutil.append(cmd))
+        assert res_np == 6, f"expected exit code 6 without psutil, got {res_np}"
+        assert calls_no_psutil == [], f"unexpected calls without psutil: {calls_no_psutil}"
+    finally:
+        if saved_psutil is ...:
+            sys.modules.pop("psutil", None)
+        else:
+            sys.modules["psutil"] = saved_psutil
 
     # (f) fetch failure -> no merge call, Eva started on old, return 3
     calls_fetch_fail = []

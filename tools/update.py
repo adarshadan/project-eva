@@ -33,7 +33,11 @@ def is_eva_process(cmdline, cwd, repo_root) -> bool:
         try:
             norm_cwd = os.path.normcase(os.path.abspath(cwd))
             if norm_cwd == norm_repo:
-                if any(arg.endswith("main.py") or arg == "main.py" for arg in cmdline):
+                if any(
+                    not os.path.isabs(arg)
+                    and os.path.normcase(os.path.abspath(os.path.join(norm_cwd, arg))) == norm_main
+                    for arg in cmdline
+                ):
                     return True
         except Exception:
             pass
