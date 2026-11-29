@@ -17,7 +17,7 @@ The Director relays "WO-xxx ready" to the Program Manager; nothing else is neede
 | WO-003 | Safe update with health check and automatic rollback | A1 | APPROVED (a195f30; live rollback proven, exit 4) |
 | WO-004 | Fast unit tests (pytest) beside run_checks.py | A1 | APPROVED 2026-11-29 (7d686ef): 90 tests, 1.8 s |
 | WO-005 | CI run on every push to main | A1 | ISSUED, lane A (current) |
-| WO-006 | Turn detection: she waits until I have finished | B2 | IN PROGRESS, lane B (steps 1-5 pushed; live step 6 and report pending) |
+| WO-006 | Turn detection: she waits until I have finished | B2 | CHANGES REQUESTED (reports/WO-006-review.md); turned off meanwhile |
 | WO-007 | Instant barge-in while she speaks | B2 | lane B, issued after 006 |
 | WO-010 | Multi-step scorecard (measure loops and overthinking) | A2 | APPROVED 2026-11-29 (9fc4f50): baseline 26/31 and 28/31 |
 | WO-011.. | Task engine: plan, act, verify, change method | A2 | issued after 010 |
