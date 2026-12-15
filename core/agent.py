@@ -171,7 +171,8 @@ class Agent:
                         wait_person=lambda q: self.wait_for_person(q, 5),
                         should_stop=self._should_abort or (lambda: False), take_notes=notes,
                         to_screen=op.to_screen_vision, max_steps=max_steps,
-                        plan=plan if getattr(config, "OPERATOR_PLANNER", True) else None)
+                        plan=plan if getattr(config, "OPERATOR_PLANNER", True) else None,
+                        **self._operator_text_first())
         result = o.run(goal)
         try:                                     # live test 2026-10-28: the board readied, then played by hand
             import game_play
@@ -183,6 +184,18 @@ class Agent:
         except Exception:
             log.exception("Could not check the game after the operator")
         return result
+
+    @staticmethod
+    def _operator_text_first():
+        """2026-12-15: the screen as text and several actions per call, through the router and the swappable
+        brain (core/router.py, core/brain.py). OPERATOR_TEXT_FIRST = False: the one-screenshot-per-action loop."""
+        from core import operator as op
+        if not getattr(config, "OPERATOR_TEXT_FIRST", True):
+            return {}
+        return {"observe_text": op.observe_text, "decide_text": op.decide_with_brain,
+                "batch_max": int(getattr(config, "OPERATOR_BATCH_MAX", op.BATCH_MAX) or op.BATCH_MAX),
+                "router_on": bool(getattr(config, "OPERATOR_ROUTER", True)),
+                "min_marks": int(getattr(config, "OPERATOR_TEXT_MIN_CONTROLS", 6) or 6)}
 
     _operator_observe = staticmethod(lambda: __import__("core.operator", fromlist=["x"]).observe_screen())
     _operator_decide = staticmethod(lambda p, obs: __import__("core.operator", fromlist=["x"]).decide_with_vision(p, obs))

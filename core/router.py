@@ -1,0 +1,82 @@
+"""Eva core -- which brain answers the next step of a screen job, and from which view of the screen.
+
+2026-12-15 (Skydive comparison, code review): every operator step sent a screenshot to the large vision
+model and got ONE action back, 4 to 8 s a step under a 30-a-minute limit. Most steps do not need eyes or
+the big model: the window's accessibility tree already names every control, and "click Save, type the
+name, press Enter" is easy. This module only DECIDES; it calls nothing.
+
+    mode   "text"   the screen as text (UI Automation tree), several actions per model call
+           "vision" the screenshot with numbered boxes, one action per call (the old loop) -- for windows
+                    that publish no structure (games, canvases, video), a zoom, a word game, or when the
+                    text view has failed to move the job on
+    tier   "fast"   the small quick model (config.OPERATOR_FAST_MODEL) for a simple next step
+           "strong" the main model chain for planning a long job, recovering from a step that did not
+                    work, or following something the person just said
+
+Pure functions over plain data, so the checks drive it without Windows or a model.
+"""
+import re
+from dataclasses import dataclass
+
+# words in a goal that mean several dependent parts, comparison or judgement: the strong model plans those
+_HARD_WORDS = re.compile(
+    r"\b(then|after that|afterwards|compare|cheapest|best|each|every|all of|until|unless|if it|whichever|"
+    r"summari[sz]e|decide|choose|figure out|work out|which one|and also|as well as|both)\b", re.I)
+_TROUBLE = ("did NOT change", "FAILED", "WARNING", "does not fit", "no longer on screen", "not confirmed",
+            "could not", "declined")
+
+
+@dataclass(frozen=True)
+class Route:
+    mode: str      # "text" | "vision"
+    tier: str      # "fast" | "strong"
+    why: str
+
+
+def interactive_count(obs) -> int:
+    """Controls in a text observation that a person could act on (images do not count)."""
+    return len([m for m in (obs or {}).get("marks") or [] if m.get("role") != "image"])
+
+
+def goal_is_hard(goal: str) -> bool:
+    g = " ".join(str(goal or "").split())
+    return len(g.split()) > 22 or bool(_HARD_WORDS.search(g)) or g.count(",") >= 3
+
+
+def last_step_troubled(history) -> bool:
+    last = history[-1] if history else ""
+    return any(k in last for k in _TROUBLE)
+
+
+def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pending=False, text_misses=0,
+           min_marks=6, max_text_misses=2, first_round=False, router_on=True) -> Route:
+    """The route for the next model call.
+
+    text_obs       the text view of the screen now (None when it could not be read)
+    history        the steps so far, each with what it changed (the operator's own lines)
+    notes_changed  the person said something since the last call
+    game           a word or board game is in progress (its checks live in the vision loop)
+    zoom_pending   the model asked to look closer at an area
+    text_misses    text rounds in a row that did not move the job on
+    first_round    no action taken yet in this job
+    router_on      False = always the strong model (one model does all, as before)
+    """
+    if zoom_pending:
+        return Route("vision", "strong", "a closer look was asked for")
+    if game:
+        return Route("vision", "strong", "a game board is read from the picture")
+    if text_obs is None:
+        return Route("vision", "strong", "the window's structure could not be read")
+    if interactive_count(text_obs) < min_marks:
+        return Route("vision", "strong", "the window publishes too few controls to work from text")
+    if text_misses >= max_text_misses:
+        return Route("vision", "strong", f"{text_misses} text rounds did not move the job on")
+    if not router_on:
+        return Route("text", "strong", "router off")
+    if notes_changed:
+        return Route("text", "strong", "the person just said something")
+    if last_step_troubled(history):
+        return Route("text", "strong", "the last step did not work")
+    if first_round and goal_is_hard(goal):
+        return Route("text", "strong", "planning a job with several parts")
+    return Route("text", "fast", "a simple next step")

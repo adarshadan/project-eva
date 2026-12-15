@@ -538,5 +538,25 @@ TURN_CHECK_PAUSE = 0.6      # silence before the model is asked
 TURN_WAIT_BELOW = 0.3       # below this "finished" probability she keeps listening ...
 TURN_MAX_WAIT = 3.0         # ... up to this much silence
 
+# Fast operator (2026-12-15; core/operator.py, core/router.py, core/brain.py)
+# Screen jobs read the window in front as TEXT (its UI Automation controls) and the model plans up to
+# OPERATOR_BATCH_MAX actions per call; each action is checked on the PC from a fresh control list before
+# the next. The screenshot and the vision model are used only when the window publishes fewer than
+# OPERATOR_TEXT_MIN_CONTROLS controls (games, canvases, video), for a closer look, or after text rounds
+# that did not move the job on. False = the old loop: one screenshot and one action per model call.
+OPERATOR_TEXT_FIRST = True
+OPERATOR_BATCH_MAX = 5
+OPERATOR_TEXT_MIN_CONTROLS = 6
+# The router: simple next steps go to the fast model; planning a job with several parts, recovering from a
+# step that did not work, or following what the person just said go to the strong one. False = strong only.
+OPERATOR_ROUTER = True
+# The brain (core/brain.py). Any "provider:model" from providers.py. "" for FAST = no fast route; "" for
+# STRONG = the main chain (MODEL_ID, then MODEL_FALLBACKS). Swap these lines to change the brain, e.g. to
+# Claude later through an OpenAI-compatible provider entry in PROVIDERS.
+# Lightning was served to this key on 2026-10-28 (HANDOFF: tools/models_now.py); if it 404s, the strong
+# model answers instead and the log says so -- run models_now.bat and change the id.
+OPERATOR_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+OPERATOR_STRONG_MODEL = ""
+
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

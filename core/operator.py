@@ -296,17 +296,182 @@ def parse_action(raw):
     return data
 
 
+# ---- the screen as text, several actions per call (2026-12-15) ------------------------------------
+# The code review against Skydive: one screenshot to the large vision model per action, 4 to 8 s a step.
+# When the window publishes its controls (UI Automation), the model reads them as TEXT and plans the run
+# of actions it can take without seeing the result in between ("click the name box, type, Tab, type,
+# Enter"). Each action is still checked on the PC from the control list before the next one; the
+# screenshot and the vision model are kept for windows with no structure and for when text gets stuck.
+TEXT_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "open_url", "open_app",
+                "done", "ask_person", "stuck", "look")
+FINAL = ("done", "ask_person", "stuck", "look")
+BATCH_MAX = 5
+
+
+def text_marks(marks, limit=MAX_MARKS):
+    return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}' at {m['x']},{m['y']}" for m in marks[:limit]) \
+        or "(no numbered controls)"
+
+
+def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=BATCH_MAX):
+    """The step prompt with the screen as a list of its controls instead of a picture."""
+    ledger = ledger or {}
+    done = "\n".join(f"{i}. {s}" for i, s in enumerate(history[-12:], start=max(1, len(history) - 11))) or "(nothing yet)"
+    added = ""
+    if notes:
+        added = ("\nWHAT THE PERSON SAID WHILE YOU WORKED (it overrides your plan; obey it):\n"
+                 + "\n".join(f"- {n}" for n in notes))
+    facts = "\n".join(f"- {f}" for f in ledger.get("facts") or []) or "(none yet)"
+    plan = "\n".join(f"- {p}" for p in ledger.get("plan") or []) or "(none yet)"
+    texts = "\n".join(obs.get("texts") or [])[:2000]
+    return (
+        "You are operating a Windows PC for the person. You read the window in front as a list of its "
+        "controls (from its accessibility tree), not as a picture.\n"
+        f"GOAL: {goal}{added}\n\n"
+        f"In front: {obs.get('title') or '(unknown window)'}\n"
+        f"Steps so far (each with what the PC confirmed it changed):\n{done}\n"
+        f"Your plan so far (correct it from the screen):\n{plan}\n"
+        f"Your notes so far:\n{facts}\n"
+        + (f"Text on screen, row by row:\n{texts}\n" if texts else "")
+        + (f"{extra}\n" if extra else "")
+        + f"\nNumbered controls you can use (x,y = screen pixels):\n{text_marks(obs.get('marks') or [])}\n\n"
+        f"Plan the next 1 to {batch_max} actions you can take on THIS screen without seeing the result in "
+        "between, for example: click a field, type, press tab, type, press enter. END the list at the first "
+        "action that opens a new page, window, dialog or menu: you will see that result before the next list.\n"
+        "Reply with ONLY one JSON object, no other text:\n"
+        '{"see": "<what is in front now, and whether the last steps worked>", "facts": ["<what you know that '
+        'matters for the goal>"], "plan": ["<the steps still left after this list, short>"], "actions": [{"action": '
+        '"<click | double_click | right_click | type | key | scroll | wait | open_url | open_app | done | '
+        'ask_person | stuck | look>", "mark": <control number, for click/type/scroll>, "text": "<for type>", '
+        '"enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+s, enter, tab, esc>", '
+        '"times": <for key>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for '
+        'open_app>", "expect": "<a few words of a control or text that will be listed when this action worked, '
+        'e.g. Save As>", "say": "<for done: what the list shows was achieved; for ask_person: the question; for '
+        'stuck: why>"}]}\n\n'
+        "Rules:\n"
+        "- FIRST make sure the right app or site is in front: open_url or open_app if it is not. Never act in a "
+        "window that has nothing to do with the goal.\n"
+        "- Use only the numbered controls above; never guess a position.\n"
+        "- look: you need to SEE the screen (a picture, a chart, a canvas or game, a control that is not "
+        "listed). Give it alone; the next step shows you a screenshot.\n"
+        "- done, ask_person, stuck and look stand ALONE in the list. done ONLY when the controls and text above "
+        "SHOW the goal achieved; say what shows it.\n"
+        "- If a step did not change the screen, do something DIFFERENT next.\n"
+        "- Close cookie or consent banners by declining what is optional; close pop-ups only with their own "
+        "close button; never click an advert.\n"
+        "- NEVER type a password, an OTP, a PIN, a card number or a phone number you were not given: use "
+        "ask_person and say exactly what they need to do.\n"
+        "- Never press a button that pays, books, places an order, deletes or sends unless the goal asks for "
+        "exactly that; the person is asked to confirm such presses anyway.")
+
+
+def parse_actions(raw, batch_max=BATCH_MAX):
+    """The model's reply -> (envelope, [action, ...]). Accepts {"actions": [...]} or one {"action": ...};
+    unknown actions are dropped; a final action (done, ask_person, stuck, look) ends the list."""
+    data = parse_json(raw)
+    if data is None:
+        one = parse_action(raw)
+        return ({}, [one]) if one else ({}, [])
+    items = data.get("actions")
+    if not isinstance(items, list):
+        items = [data] if data.get("action") else []
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        act = str(it.get("action") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        if act == "zoom":
+            act = "look"                      # a closer look needs the picture
+        if act not in TEXT_ACTIONS:
+            continue
+        it = {k: v for k, v in it.items() if k not in ("point", "box")}   # no pixels guessed from text
+        it["action"] = act
+        if act in FINAL:
+            if not out:
+                out.append(it)
+            break
+        out.append(it)
+        if len(out) >= max(1, int(batch_max or BATCH_MAX)):
+            break
+    env = {k: data.get(k) for k in ("see", "facts", "plan") if data.get(k) is not None}
+    return env, out
+
+
+def remap(act, planned, now):
+    """An action planned against one control list, pointed at the same control in a newer list (numbers
+    change when a window redraws). None when that control is gone."""
+    n = _mark_number(act.get("mark"))
+    if n is None:
+        return dict(act)
+    old = next((m for m in (planned or {}).get("marks") or [] if m.get("n") == n), None)
+    if old is None:
+        return None
+    same = [m for m in (now or {}).get("marks") or [] if m.get("role") == old.get("role")
+            and m.get("name") == old.get("name")]
+    if not same:
+        return None
+    best = min(same, key=lambda m: abs(m["x"] - old["x"]) + abs(m["y"] - old["y"]))
+    if len(same) > 1 and abs(best["x"] - old["x"]) + abs(best["y"] - old["y"]) > 300:
+        return None                          # several such controls, none where it was: not sure which
+    out = dict(act)
+    out["mark"] = best["n"]
+    return out
+
+
+def _blob(obs):
+    parts = [str(obs.get("title") or "")] + [str(m.get("name") or "") for m in obs.get("marks") or []] + \
+        [str(t) for t in obs.get("texts") or []]
+    return " ".join(parts).lower()
+
+
+def expected_seen(expect, obs):
+    """Is what the model said it would see in the control list now? Short phrases must appear as written;
+    a longer one counts when most of its words are there."""
+    exp = " ".join(str(expect or "").strip().strip("'\"").lower().split())
+    if not exp or obs is None:
+        return False
+    blob = _blob(obs)
+    if len(exp) <= 40 and exp in blob:
+        return True
+    words = [w for w in re.findall(r"[a-z0-9]{3,}", exp) if w not in ("the", "and", "with", "shows", "will")]
+    if not words:
+        return False
+    return sum(1 for w in words if w in blob) / len(words) >= 0.6
+
+
+def local_check(act, before, after):
+    """After one action, from the control lists alone (no picture, no model):
+    ("confirmed" | "changed" | "unchanged" | "unknown", words for the history)."""
+    if after is None:
+        return "unknown", "could not read the window afterwards"
+    expect = str(act.get("expect") or "").strip()
+    moved = (before or {}).get("fp") != after.get("fp") or (before or {}).get("window") != after.get("window")
+    if expect and expected_seen(expect, after) and (moved or not expected_seen(expect, before)):
+        return "confirmed", f"confirmed: '{expect[:60]}' is on screen"
+    if moved:
+        return "changed", "the window changed" + (f", but '{expect[:60]}' is not listed -- not confirmed"
+                                                  if expect else "")
+    if act["action"] in ("type", "wait", "scroll"):
+        # a field's text is often not in the control list; typing is checked by what follows
+        return "unknown", "done (a field's text is not shown in the control list)"
+    return "unchanged", "the window's controls did NOT change"
+
+
 # ---- the loop -------------------------------------------------------------------------------------
 class Operator:
     def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None,
-                 to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None):
+                 to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None, observe_text=None,
+                 decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35):
         """dispatch(tool, args) -> result     the agent's pipeline (gate, trace, card)
         observe() -> {"b64", "dims", "marks", "title", "fp", "window"}
         decide(prompt_text, obs) -> raw model text
         wait_person(question) -> their words, or None (no answer / stopped)
         should_stop() -> True when the person said stop
         take_notes() -> [text] the person said while it worked
-        to_screen(point, obs) -> (x, y) screen pixels for a 0-1000 point"""
+        to_screen(point, obs) -> (x, y) screen pixels for a 0-1000 point
+        observe_text() -> {"marks", "texts", "title", "window", "rect", "fp"} or None: the screen as text,
+                          no picture. With decide_text, steps go text-first (core/router.py chooses).
+        decide_text(prompt_text, tier) -> raw model text; tier "fast" or "strong" (core/brain.py)"""
         self.dispatch, self.observe, self.decide = dispatch, observe, decide
         self.wait_person = wait_person or (lambda q: None)
         self.should_stop = should_stop or (lambda: False)
@@ -321,19 +486,42 @@ class Operator:
         self._last_see = ""
         self._board = []
         self._seen_board = []                  # a word game board as the eyes read its colours
+        self.observe_text, self.decide_text = observe_text, decide_text
+        self.batch_max = max(1, min(int(batch_max or BATCH_MAX), 8))
+        self.router_on, self.min_marks, self.settle_text = router_on, min_marks, settle_text
+        self._text_misses = 0                  # text rounds in a row that did not move the job on
+        self._zoom_shown = False
+        self.calls = {"text_fast": 0, "text_strong": 0, "vision": 0}
+        self.routes = []
 
     def run(self, goal):
         goal = " ".join(str(goal or "").split())
         history, notes, steps = [], [], []
         unchanged, last_key, repeats = 0, None, 0
-        obs = self.observe()
+        text_first = bool(self.observe_text and self.decide_text)
+        self._rep = {"key": None, "n": 0}
+        obs = None if text_first else self.observe()
+        notes_seen = 0
         for step in range(1, self.max_steps + 1):
             if self.should_stop():
                 return self._end(False, "stopped: the person said stop", steps, history, notes, stopped=True)
             notes.extend(self.take_notes())
+            if text_first:
+                route, tobs = self._route(goal, history, notes, notes_seen, steps)
+                notes_seen = len(notes)
+                if route.mode == "text":
+                    ended = self._text_round(goal, tobs, route, history, notes, steps)
+                    if ended is not None:
+                        return ended
+                    obs = None                         # the picture, if one was taken, is out of date
+                    continue
+                if obs is None:
+                    obs = self._look_again(settle=False)
+                self._zoom_shown = False
             if not obs or not obs.get("b64"):
                 return self._end(False, "I could not see the screen (desktop screen capture unavailable; use browser tools, window text APIs, or web tools)", steps, history, notes)
             text = prompt(goal, history, obs, notes, self.ledger, self._extra(history, obs, goal, notes))
+            self.calls["vision"] += 1
             try:
                 raw = self.decide(text, obs)
             except Exception as e:
@@ -448,12 +636,176 @@ class Operator:
             changed = bool(obs) and obs.get("fp") != before
             if kind in ("wait", "zoom"):
                 changed = True
+            if kind == "zoom":
+                self._zoom_shown = True                # the next look is the zoomed picture: stay on it
+            elif changed:
+                self._text_misses = 0                  # the eyes moved the job on: text may try again
             unchanged = 0 if changed else unchanged + 1
             history.append(f"{done_text} -- " + ("the screen changed" if changed else "the screen did NOT change"))
             if unchanged >= NO_CHANGE_LIMIT:
                 return self._end(False, f"{NO_CHANGE_LIMIT} steps in a row changed nothing on screen", steps,
                                  history, notes)
         return self._end(False, f"not finished after {self.max_steps} steps", steps, history, notes)
+
+    # ---- text first: the screen as a control list, several actions per model call (2026-12-15) --------
+    def _read_text(self):
+        try:
+            return self.observe_text()
+        except Exception:
+            log.exception("Operator: could not read the window as text")
+            return None
+
+    def _in_game(self, goal, tobs):
+        if self._seen_board or self._board:
+            return True
+        try:
+            from core import wordplay
+            if tobs and wordplay.parse_board(tobs.get("texts") or []):
+                return True
+        except Exception:
+            pass
+        try:
+            import game_play
+            return bool(game_play.prompt_block())
+        except Exception:
+            return False
+
+    def _route(self, goal, history, notes, notes_seen, steps):
+        from core import router
+        tobs = self._read_text()
+        route = router.choose(goal, tobs, history, notes_changed=len(notes) > notes_seen,
+                              game=self._in_game(goal, tobs), zoom_pending=self._zoom_shown,
+                              text_misses=self._text_misses, min_marks=self.min_marks,
+                              first_round=not steps, router_on=self.router_on)
+        self.routes.append(route)
+        log.info(f"Operator route: {route.mode}/{route.tier} ({route.why})")
+        return route, tobs
+
+    def _ask_text(self, prompt_text, tier):
+        """One text call; a fast call that fails or cannot be read is asked again of the strong model."""
+        tiers = [tier] if tier == "strong" else [tier, "strong"]
+        for i, t in enumerate(tiers):
+            self.calls["text_" + t] = self.calls.get("text_" + t, 0) + 1
+            try:
+                raw = self.decide_text(prompt_text, t)
+            except Exception as e:
+                log.info(f"Operator: the {t} model failed ({str(e)[:100]})")
+                if t == "strong":
+                    self.sleep(3.0)
+                    try:
+                        raw = self.decide_text(prompt_text, t)
+                    except Exception as e2:
+                        return None, [], f"the model did not answer ({str(e2)[:120]})"
+                else:
+                    continue
+            env, acts = parse_actions(raw, self.batch_max)
+            if acts:
+                return env, acts, ""
+            log.info(f"Operator: unreadable {t} reply {str(raw)[:160]!r}")
+        return {}, [], ""
+
+    def _text_round(self, goal, tobs, route, history, notes, steps):
+        """One model call over the control list, then its actions one by one, each checked on the PC from a
+        fresh control list. Returns the end of the job, or None to go round again."""
+        extra = []
+        for n in notes:
+            nl = n.lower()
+            if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
+                extra.append(f"THE PERSON FORBIDS (mandatory): '{n}'.")
+        text = text_prompt(goal, history, tobs, notes, self.ledger, "\n".join(extra), self.batch_max)
+        env, acts, failed = self._ask_text(text, route.tier)
+        if failed:
+            return self._end(False, failed, steps, history, notes)
+        if not acts:
+            history.append("(my reply could not be read; answer with the JSON object only)")
+            self._text_misses += 1
+            return None
+        if env.get("facts"):
+            self.ledger["facts"] = [str(f)[:200] for f in env["facts"] if str(f).strip()][:25]
+        if isinstance(env.get("plan"), list):
+            self.ledger["plan"] = [str(p_)[:160] for p_ in env["plan"] if str(p_).strip()][:12]
+        self._last_see = str(env.get("see") or "")[:400]
+        first = acts[0]
+        kind = first["action"]
+        log.info(f"Operator text round ({route.tier}): {len(acts)} action(s): "
+                 + "; ".join(f"{a['action']} {_brief(a)}" for a in acts) + f" -- sees: {self._last_see[:120]}")
+        if kind == "done":
+            return self._end(True, first.get("say") or self._last_see or "done", steps, history, notes)
+        if kind == "stuck":
+            return self._end(False, first.get("say") or "I could not get further", steps, history, notes)
+        if kind == "look":
+            history.append("asked to see the screen as a picture")
+            self._text_misses = max(self._text_misses, 2)      # the next step looks with the eyes
+            return None
+        if kind == "ask_person":
+            q = first.get("say") or "I need you for the next step."
+            answer = self.wait_person(q)
+            if answer is None:
+                return self._end(False, f"waiting for you: {q}", steps, history, notes, needs_person=q)
+            history.append(f"asked the person: {q!r} -- they said: {answer!r}")
+            return None
+        planned, now, progress = tobs, tobs, False
+        for i, act in enumerate(acts):
+            if self.should_stop():
+                return self._end(False, "stopped: the person said stop", steps, history, notes, stopped=True)
+            if i > 0:
+                fresh = remap(act, planned, now)
+                if fresh is None:
+                    history.append(f"stopped the planned list: control [{_mark_number(act.get('mark'))}] is no "
+                                   "longer on screen -- looking again")
+                    break
+                act = fresh
+            kind = act["action"]
+            if kind == "click" and str(act.get("text") or "").strip():
+                act["action"] = kind = "type"
+            if kind == "type" and _looks_secret(act.get("text", ""), goal, notes):
+                history.append("refused to type what looks like an OTP/PIN that the person did not give -- "
+                               "use ask_person so they type it themselves")
+                break
+            if kind in POINTED and self.pinned and now.get("window") and now.get("window") != self.pinned:
+                r = self.dispatch("focus_window", {"window_handle": self.pinned})
+                if r.get("ok", "error" not in r):
+                    history.append(f"'{now.get('title') or 'another window'}' had come in front of the window you "
+                                   "were working in; I brought yours back")
+                    break
+                self.pinned = None
+            key = (kind, _mark_number(act.get("mark")), str(act.get("text") or act.get("keys") or act.get("url")
+                                                            or act.get("app") or ""))
+            self._rep["n"] = self._rep["n"] + 1 if key == self._rep["key"] else 1
+            self._rep["key"] = key
+            if self._rep["n"] > SAME_ACTION_LIMIT and kind not in ("key", "wait"):
+                return self._end(False, f"the same {kind} did nothing {SAME_ACTION_LIMIT} times", steps, history,
+                                 notes)
+            done_text, result = self._act(act, now)
+            steps.append({"action": kind, "what": done_text, "ok": bool(result.get("ok", "error" not in result))})
+            if result.get("denied"):
+                history.append(f"{done_text} -- the person declined it")
+                return self._end(False, f"you declined: {done_text}", steps, history, notes)
+            if result.get("error") and not result.get("ok"):
+                history.append(f"{done_text} -- FAILED: {str(result.get('error'))[:120]}")
+                break
+            if kind in ("open_url", "open_app"):
+                self.pinned = None
+            elif kind in POINTED and now.get("window") and not result.get("outside"):
+                self.pinned = self.pinned or now.get("window")
+            self.sleep(self.settle_text)
+            after = self._read_text()
+            verdict, said = local_check(act, now, after)
+            history.append(f"{done_text} -- {said}")
+            if verdict in ("confirmed", "changed") or (verdict == "unknown" and kind == "type"):
+                progress = True
+            if after is None:
+                break
+            if verdict == "unchanged":
+                break                                   # the plan assumed this worked: look again first
+            if verdict == "changed" and act.get("expect") and i < len(acts) - 1:
+                break                                   # somewhere other than expected: plan again from here
+            if after.get("window") != now.get("window") and kind not in ("open_url", "open_app"):
+                now = after
+                break                                   # another window came up: plan for it
+            now = after
+        self._text_misses = 0 if progress else self._text_misses + 1
+        return None
 
     # ---- notes kept across steps; thinking harder when a step did not work -------------------------
     def _keep(self, act):
@@ -640,8 +992,9 @@ class Operator:
         except Exception:
             log.exception("Operator: could not bring the browser forward")
 
-    def _look_again(self):
-        self.sleep(SETTLE_SECONDS)
+    def _look_again(self, settle=True):
+        if settle:
+            self.sleep(SETTLE_SECONDS)
         crop, self._zoom = self._zoom, None
         try:
             return self.observe(crop) if crop else self.observe()
@@ -659,6 +1012,8 @@ class Operator:
             out["facts"] = self.ledger["facts"]
         if notes:
             out["the_person_said_meanwhile"] = notes
+        if self.observe_text and self.decide_text:
+            out["model_calls"] = dict(self.calls)
         out.update(extra)
         return out
 
@@ -806,6 +1161,54 @@ def observe_screen(crop=None):
     return {"b64": vision._encode(marked), "dims": marked.size, "scale": scale, "origin": origin, "marks": marks,
             "title": fg.get("title") or "", "window": int(h) if h else None, "fp": fp, "rect": rect,
             "texts": texts}
+
+
+def observe_text():
+    """The window in front as text, no picture: its numbered controls and its words, row by row, from UI
+    Automation (structure.py, crash-isolated). None when nothing usable is in front."""
+    import hashlib
+    import desktop_control as dc
+    import structure
+    fg = {}
+    try:
+        fg = dc.get_foreground_app() or {}
+    except Exception:
+        pass
+    h = fg.get("handle")
+    if not h or dc.is_own_window(int(h)):
+        try:
+            top = (dc.list_windows().get("windows") or [{}])[0]
+            h, fg = top.get("handle"), {"handle": top.get("handle"), "title": top.get("title")}
+        except Exception:
+            h = None
+    if not h or dc.is_own_window(int(h)):
+        return None
+    els = structure.snapshot(int(h))
+    screen = None
+    try:
+        import pyautogui
+        screen = tuple(pyautogui.size())
+    except Exception:
+        pass
+    marks = marks_from_elements(els, screen=screen)
+    texts = text_rows(els)
+    rect = None
+    try:
+        r = dc.get_window_rect(int(h))
+        rect = (r["left"], r["top"], r["right"], r["bottom"]) if r else None
+    except Exception:
+        rect = None
+    title = fg.get("title") or ""
+    fp = hashlib.sha1(repr((title, [(m["role"], m["name"], tuple(m["rect"])) for m in marks], texts))
+                      .encode("utf-8", "ignore")).hexdigest()[:16]
+    return {"marks": marks, "texts": texts, "title": title, "window": int(h), "rect": rect, "fp": fp,
+            "text_only": True}
+
+
+def decide_with_brain(prompt_text, tier):
+    """The text step's model call through the swappable brain (core/brain.py)."""
+    from core import brain
+    return brain.get_brain().text(prompt_text, tier)
 
 
 def decide_with_vision(prompt_text, obs):
