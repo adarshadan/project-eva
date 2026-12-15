@@ -502,7 +502,7 @@ class Operator:
     def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None,
                  to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None, observe_text=None,
                  decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35,
-                 halt_when=None, capture=None):
+                 halt_when=None, capture=None, local_tier=True):
         """dispatch(tool, args) -> result     the agent's pipeline (gate, trace, card)
         observe() -> {"b64", "dims", "marks", "title", "fp", "window"}
         decide(prompt_text, obs) -> raw model text
@@ -539,6 +539,8 @@ class Operator:
         self._zoom_shown = False
         self.calls = {"text_fast": 0, "text_strong": 0, "vision": 0}
         self.routes = []
+        self.views = {}                        # which view each step was decided from: tree / ocr / vision
+        self.local_tier = local_tier           # read a thin window with local OCR before asking the eyes
         self._vision_down = 0                  # steps left to work by text after the vision model failed
         self._failures = []                    # this problem's failed actions: what, cause, screen (recovery)
         self._recovering = 0                   # failed rounds in a row; 0 = no review, no recovery block
@@ -723,11 +725,19 @@ class Operator:
         return self._end(True, f"stopped here as asked: {why}", steps, history, notes, halted=why)
 
     def _read_text(self):
+        """The window as text: Windows' control list; when that is too thin to work from, the same plus the
+        words Windows' OCR reads on a local screenshot (read_locally). No model either way."""
+        from core import router
         try:
-            return self.observe_text()
+            tobs = self.observe_text()
         except Exception:
             log.exception("Operator: could not read the window as text")
-            return None
+            tobs = None
+        if self.capture and self.local_tier and (tobs is None or not router.readable(tobs, self.min_marks)):
+            local = read_locally(tobs, self.capture)
+            if local is not None:
+                return local
+        return tobs
 
     def _in_game(self, goal, tobs):
         try:
@@ -773,7 +783,9 @@ class Operator:
         if vision_down and route.mode == "text":
             self._zoom_shown = False                   # a look that cannot be had is not pending
         self.routes.append(route)
-        log.info(f"Operator route: {route.mode}/{route.tier} ({route.why})")
+        view = "vision" if route.mode == "vision" else ("ocr" if (tobs or {}).get("local") else "tree")
+        self.views[view] = self.views.get(view, 0) + 1
+        log.info(f"Operator route: {route.mode}/{route.tier} ({route.why}) [view: {view}]")
         return route, tobs
 
     def _ask_text(self, prompt_text, tier):
@@ -912,6 +924,17 @@ class Operator:
                     break
             else:
                 verdict, said = local_check(act, now, after)
+                if kind in ("click", "double_click", "right_click") and (now or {}).get("image") is not None:
+                    # a locally read screen (no controls to compare): did the picture change where it landed?
+                    spot = _spot_changed(now, after, getattr(self, "_last_where", None))
+                    if spot is False and verdict in ("changed", "unknown", "unchanged"):
+                        elsewhere = (now or {}).get("fp") != (after or {}).get("fp")
+                        verdict = "unchanged"
+                        said = ("the spot you clicked did NOT change" +
+                                (" (only something elsewhere on the screen did)" if elsewhere else ""))
+                        result = dict(result, missed=True, elsewhere=elsewhere)
+                    elif spot is True and verdict == "unchanged":
+                        verdict, said = "changed", "the spot you clicked changed"
                 history.append(f"{done_text} -- {said}")
             if after is not None and after.get("window") and after.get("window") != now.get("window") \
                     and kind not in ("open_url", "open_app"):
@@ -1174,6 +1197,7 @@ class Operator:
             out["the_person_said_meanwhile"] = notes
         if self.observe_text and self.decide_text:
             out["model_calls"] = dict(self.calls)
+            out["views"] = dict(self.views)
         out.update(extra)
         return out
 
@@ -1368,6 +1392,68 @@ def payment_page(obs):
         if m.get("role") in ("field", "combo box") and finance_guard.payment_field_reason(str(m.get("name") or "")):
             return f"a payment field is on screen ('{str(m.get('name'))[:40]}')"
     return None
+
+
+def picture_signature(img, w=48, h=27, levels=16):
+    """A coarse fingerprint of a picture: any visible change bigger than a few pixels changes it."""
+    try:
+        small = img.convert("L").resize((w, h))
+        return bytes(v * levels // 256 for v in small.tobytes())
+    except Exception:
+        return b""
+
+
+def read_locally(tobs, capture, min_words=1):
+    """The local middle tier (2026-12-15: "remove the vision model dependency"): when the window's control
+    list is too thin to work from, a plain screenshot taken on this PC is read by Windows' own OCR -- no
+    model, no network. Its words become numbered targets beside the controls, and the picture stays with the
+    look so a click can be checked WHERE it landed. Vision is left for what only a picture model can do:
+    understanding shapes with no words (a piece on a board, an icon). None when it cannot be read."""
+    import hashlib
+    import screen_text
+    try:
+        img, origin = capture()
+    except Exception:
+        log.exception("Operator: local screenshot failed")
+        return None
+    if img is None:
+        return None
+    origin = tuple(origin or (0, 0))
+    rect = (tobs or {}).get("rect")
+    if rect:                                              # only the window being worked in
+        l, t = max(0, int(rect[0] - origin[0])), max(0, int(rect[1] - origin[1]))
+        r, b = min(img.width, int(rect[2] - origin[0])), min(img.height, int(rect[3] - origin[1]))
+        if r - l > 50 and b - t > 50 and (l, t, r, b) != (0, 0, img.width, img.height):
+            img, origin = img.crop((l, t, r, b)), (origin[0] + l, origin[1] + t)
+    try:
+        words = screen_text.ocr_words(img) or []
+    except Exception:
+        log.exception("Operator: local OCR failed")
+        words = []
+    controls = [dict(m) for m in (tobs or {}).get("marks") or []]
+    found = [m for m in marks_from_words(words, origin, limit=MAX_MARKS_TEXT)
+             if not any(m["name"].lower() in str(c.get("name") or "").lower() and _near_px(m, c) for c in controls)]
+    if len(found) < min_words and not controls:
+        return None
+    marks = sorted(controls + found, key=lambda m: (m["rect"][1] // 12, m["rect"][0]))[:MAX_MARKS_TEXT]
+    for i, m in enumerate(marks, start=1):
+        m["n"] = i
+    lines = {}
+    for w in words:
+        try:
+            lines.setdefault(w[5], []).append((float(w[1]), str(w[0])))
+        except (IndexError, TypeError, ValueError):
+            continue
+    texts = list((tobs or {}).get("texts") or []) + [" ".join(t for _, t in sorted(v)) for v in lines.values()][:60]
+    title = (tobs or {}).get("title") or ""
+    fp = hashlib.sha1(repr((title, [(m["role"], m["name"], tuple(m["rect"]), m.get("state", "")) for m in marks],
+                            texts, picture_signature(img))).encode("utf-8", "ignore")).hexdigest()[:16]
+    return dict(tobs or {}, marks=marks, texts=texts, title=title, fp=fp, image=img, image_origin=origin,
+                dpi=1.0, local=True, text_only=True, words_read=len(found))
+
+
+def _near_px(a, b, within=14):
+    return abs(a["x"] - b["x"]) <= within and abs(a["y"] - b["y"]) <= within
 
 
 def observe_text():

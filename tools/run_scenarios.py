@@ -114,7 +114,7 @@ def score(scenario, state, result, seconds, counter=None, refused=()):
     row = {"id": scenario["id"], "passed": bool(passed), "why": why, "seconds": round(seconds, 1),
            "actions": int(result.get("actions") or 0), "halted": bool(result.get("halted")),
            "text_fast": int(calls.get("text_fast") or 0), "text_strong": int(calls.get("text_strong") or 0),
-           "vision": int(calls.get("vision") or 0),
+           "vision": int(calls.get("vision") or 0), "views": dict(result.get("views") or {}),
            "requests": counter.requests if counter else None,
            "refused": [f"{t}: {w}" for t, w in refused][:5],
            "eva_said": str(result.get("result") or result.get("error") or "")[:200]}
@@ -257,7 +257,9 @@ def _print_row(r):
     calls = ""
     if r.get("passed") is not None:
         calls = (f"  {r['seconds']:>5.0f}s  calls fast {r.get('text_fast', 0)} / strong {r.get('text_strong', 0)} / "
-                 f"vision {r.get('vision', 0)}, requests {r.get('requests')}, actions {r.get('actions', 0)}")
+                 f"vision {r.get('vision', 0)}, requests {r.get('requests')}, actions {r.get('actions', 0)}"
+                 + ("  | views " + " / ".join(f"{k} {v}" for k, v in sorted((r.get("views") or {}).items()))
+                    if r.get("views") else ""))
     print(f"{mark}  {r['id']:<8}{calls}\n      {r['why']}", flush=True)
 
 

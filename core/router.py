@@ -71,7 +71,8 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     text_obs       the text view of the screen now (None when it could not be read)
     history        the steps so far, each with what it changed (the operator's own lines)
     notes_changed  the person said something since the last call
-    game           a game whose rules card is in use (game_play.py) -- read from the picture
+    game           a game whose rules card is in use (game_play.py) -- from the picture only when its
+                   window cannot be read as text
     zoom_pending   the model asked to look closer at an area
     text_misses    text rounds in a row that did not move the job on
     first_round    no action taken yet in this job
@@ -86,7 +87,9 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
         return Route("text", "strong", "the vision model is not answering: working from the control list")
     if zoom_pending:
         return Route("vision", "strong", "a closer look was asked for")
-    if game:
+    if game and not (text_obs is not None and readable(text_obs, min_marks)):
+        # a game is read from text when its window can be (its controls, or words read locally by OCR);
+        # the picture model only when it cannot (2026-12-15: less dependence on the vision model)
         return Route("vision", "strong", "a game board is read from the picture")
     if text_obs is None:
         return Route("vision", "strong", "the window's structure could not be read")

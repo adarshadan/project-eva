@@ -91,12 +91,11 @@ def diagnose(act, result, before, after):
                 tries.append("or use another input box: " + ", ".join(flds))
             tries.append("or press tab until the field is focused, then type")
             return Diagnosis("the keyboard focus was not in the field, so the text went elsewhere", tries)
-    if kind in ("click", "double_click", "right_click") and (result or {}).get("missed") \
-            and (act.get("cell") or act.get("point") or act.get("find") or act.get("find_image")):
+    if kind in ("click", "double_click", "right_click") and (result or {}).get("missed"):
         # a canvas, 2026-12-15: ~9 in 10 clicks landed where nothing was, and nothing noticed
         spot = (f"cell {act['cell']}" if act.get("cell") else
                 f"'{act.get('find') or act.get('find_image')}'" if act.get("find") or act.get("find_image")
-                else "that point")
+                else label if target else "that point")
         tries = []
         if act.get("point"):
             tries.append("name a grid cell (or the words on it) instead of a point: those land exactly")

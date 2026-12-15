@@ -130,7 +130,8 @@ def test_router_sends_simple_steps_to_the_fast_model_as_text():
 @pytest.mark.parametrize("kw,mode,tier", [
     ({"text_obs": None}, "vision", "strong"),
     ({"text_obs": screen("Game", FORM[:3])}, "vision", "strong"),            # too few controls
-    ({"game": True}, "vision", "strong"),
+    ({"game": True, "text_obs": screen("Game", FORM[:3])}, "vision", "strong"),   # a game nothing can read
+    ({"game": True}, "text", "fast"),                                         # a game its window reads as text
     ({"zoom_pending": True}, "vision", "strong"),
     ({"text_misses": 3}, "vision", "strong"),                                 # recovery failed on both tiers
     ({"text_misses": 2}, "text", "fast"),                                     # a usable tree: no screenshot yet
