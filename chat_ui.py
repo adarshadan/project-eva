@@ -512,7 +512,7 @@ class FloatingBubble(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setMouseTracking(True)
         self.on_show_all = None            # () -> open the chat window at this message
-        self.on_notepad = None             # (full text) -> open it in Notepad
+        self.on_notepad = None             # (full text) -> open it as a text file
         self._mode = "text"                # text | status (what she is doing, with moving dots)
         self._status = ""
         self._pending_status = None
@@ -540,7 +540,7 @@ class FloatingBubble(QWidget):
         al.setContentsMargins(0, 0, 0, 0)
         al.setSpacing(12)
         self.btn_all = self._link("Show all")
-        self.btn_note = self._link("Notepad")
+        self.btn_note = self._link("Open as text")
         self.btn_all.clicked.connect(self._show_all)
         self.btn_note.clicked.connect(lambda: self.on_notepad and self.on_notepad(self._full))
         al.addWidget(self.btn_all)

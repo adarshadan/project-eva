@@ -143,7 +143,7 @@ def install(ctx):
                 lf = LongForm()
                 lf._open_file(lf.save(text))
             except Exception:
-                log.exception("Could not open the message in Notepad")
+                log.exception("Could not open the message as a text file")
         threading.Thread(target=work, name="bubble-notepad", daemon=True).start()
     avatar.bubble.on_notepad = bubble_to_notepad
 

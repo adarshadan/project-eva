@@ -51,7 +51,7 @@ GROUPS = {
                   "transcripts",
                   ("page_tabs", "page_elements", "page_read", "page_click", "page_type", "page_go", "page_scroll",
                    "page_activate", "navigate_browser", "browser_extract", "browser_resume",
-                   "read_feed", "youtube_transcript")),
+                   "read_feed", "video_transcript")),
     "files_more": ("more file work: search inside files, duplicates, largest files, recent changes, PDF and Word "
                    "conversion",
                    ("search_files", "duplicate_files", "largest_files", "list_changes", "merge_pdfs", "split_pdf",

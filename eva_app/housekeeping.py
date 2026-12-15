@@ -60,7 +60,7 @@ def install(ctx):
             # Two always-on-top windows re-raising each other over a playing
             # video is exactly where she kept crashing.
             import media
-            if cover and media.is_video_title(media.window_title(cover)):
+            if cover and media.is_playing(cover):
                 return
             # Another always-on-top window that raises itself again (the Start
             # menu, a game overlay) would turn this into a tug of war, which

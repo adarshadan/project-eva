@@ -31,16 +31,9 @@ from logger import get_logger
 
 log = get_logger(__name__)
 
-# Names a person says vs the executable/shortcut name. Only for names that
-# differ; everything else is found by search, not by this table.
-_ALIASES = {
-    "word": "winword", "excel": "excel", "powerpoint": "powerpnt",
-    "outlook": "outlook", "edge": "msedge", "chrome": "chrome",
-    "google chrome": "chrome", "brave": "brave", "firefox": "firefox",
-    "vs code": "code", "vscode": "code", "visual studio code": "code",
-    "notepad": "notepad", "calculator": "calc", "paint": "mspaint",
-    "command prompt": "cmd", "task manager": "taskmgr",
-}
+# No table of app names (2026-12-15: "it cannot be a fixed set of applications"): what a person calls an
+# app is found the way they would find it -- PATH, App Paths, the Start menu's own names (Get-StartApps
+# included), install folders -- so any installed app works, not only the ones someone listed.
 
 
 # Windows' own apps and Settings pages have no Start-menu shortcut to find, so
@@ -209,7 +202,7 @@ def resolve(name: str):
     expanded = os.path.expandvars(os.path.expanduser(raw))
     if os.path.exists(expanded):
         return {"kind": "path", "target": expanded, "via": "given path"}
-    key = _ALIASES.get(_norm(raw), _norm(raw)).replace(" ", "")
+    key = _norm(raw).replace(" ", "")
     on_path = shutil.which(raw) or shutil.which(key)
     if on_path:
         return {"kind": "path", "target": on_path, "via": "PATH"}

@@ -8,7 +8,7 @@ internal addresses:
                   ("Just a moment...") are recognised and reported, not
                   returned as content. Privacy: Jina Reader sees the URL; set
                   WEB_READER = "direct" in config.py to keep requests local.
-  youtube_transcript   a video's captions as text (youtube-transcript-api).
+  video_transcript     a video's captions as text, from the tracks its page publishes (any site).
   read_feed       the newest items of an RSS/Atom feed (feedparser).
 Everything returned is third-party text, so it taints the turn like a page.
 The browser tools remain for pages that need clicking, a login, or a human.
@@ -18,7 +18,7 @@ import ipaddress
 import re
 import socket
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 import config
 from logger import get_logger
@@ -202,70 +202,91 @@ def web_search(query: str, limit: int = 5):
 
 
 # ---- YouTube --------------------------------------------------------------------------
-def video_id(url: str):
-    u = str(url or "").strip()
-    if re.fullmatch(r"[A-Za-z0-9_-]{11}", u):
-        return u
-    p = urlparse(u if "://" in u else "https://" + u)
-    host = (p.hostname or "").lower()
-    if host.endswith("youtu.be"):
-        vid = p.path.strip("/").split("/")[0]
-    elif "youtube" in host:
-        if p.path == "/watch":
-            vid = (parse_qs(p.query).get("v") or [""])[0]
-        else:
-            m = re.match(r"^/(?:shorts|embed|live|v)/([^/?#]+)", p.path)
-            vid = m.group(1) if m else ""
-    else:
-        vid = ""
-    return vid if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid or "") else None
+# ---- a video's captions, from any site ----------------------------------------------------------------
+# 2026-12-15: no site is built in. A video page that has captions publishes them as tracks -- an HTML
+# <track> (WebVTT), a .vtt/.srt/.ttml/.dfxp file, or a caption URL in the page's own data -- and these are
+# read the same way on any site. A page with none: play it and listen (listen_internal_audio).
+_CAPTION_URL = re.compile(r"""https?:(?:\\?/){2}[^"'\s<>]+?(?:\.(?:vtt|srt|ttml|dfxp)\b[^"'\s<>]*|"""
+                          r"""(?:timedtext|caption|subtitle)[^"'\s<>]*)""", re.I)
+_TRACK = re.compile(r"<track\b[^>]*>", re.I)
 
 
-def _snippets(fetched):
-    out = []
-    for s in fetched:
-        text = s.get("text") if isinstance(s, dict) else getattr(s, "text", "")
-        text = " ".join(str(text or "").replace("\n", " ").split())
-        if text and text not in ("[Music]", "[Applause]") and (not out or out[-1] != text):
-            out.append(text)
+def caption_tracks(page: str, base: str = ""):
+    """Caption URLs a page publishes, as [(url, language)], <track> elements first."""
+    from urllib.parse import urljoin
+    out, seen = [], set()
+
+    def add(u, lang=""):
+        u = html.unescape(u).replace("\\u0026", "&").replace("\\/", "/").replace("\\u003d", "=")
+        u = urljoin(base, u) if base else u
+        if u not in seen:
+            seen.add(u)
+            out.append((u, (lang or "").lower()))
+    for tag in _TRACK.findall(page or ""):
+        src = re.search(r'\bsrc\s*=\s*["\']([^"\']+)', tag, re.I)
+        kind = re.search(r'\bkind\s*=\s*["\']([^"\']+)', tag, re.I)
+        if src and (not kind or kind.group(1).lower() in ("captions", "subtitles")):
+            lang = re.search(r'\bsrclang\s*=\s*["\']([^"\']+)', tag, re.I)
+            add(src.group(1), lang.group(1) if lang else "")
+    for m in _CAPTION_URL.finditer(page or ""):
+        u = m.group(0)
+        lang = re.search(r"[?&](?:lang|language|tlang|hl)=([A-Za-z-]+)", html.unescape(u).replace("\\u0026", "&"))
+        add(u, lang.group(1) if lang else "")
     return out
 
 
-def youtube_transcript(url: str, language: str = "en"):
-    vid = video_id(url)
-    if not vid:
-        return {"ok": False, "error": "that is not a YouTube video address"}
+def caption_text(raw: str):
+    """WebVTT, SRT, TTML/DFXP or timed-text XML -> the spoken lines, in order, repeats and cues dropped."""
+    body = raw or ""
+    if "<" in body and re.search(r"<(tt|transcript|timedtext|p|text)\b", body, re.I):
+        parts = re.findall(r"<(?:p|text|s)\b[^>]*>(.*?)</(?:p|text|s)>", body, re.I | re.S)
+        lines = [html.unescape(re.sub(r"<[^>]+>", " ", x)) for x in parts]
+    else:
+        lines = []
+        for ln in body.splitlines():
+            s = ln.strip()
+            if (not s or s.upper().startswith(("WEBVTT", "NOTE", "STYLE", "REGION", "KIND:", "LANGUAGE:"))
+                    or s.isdigit() or "-->" in s):
+                continue
+            lines.append(html.unescape(re.sub(r"<[^>]+>", "", s)))
+    out = []
+    for x in lines:
+        x = " ".join(x.split())
+        if x and not re.fullmatch(r"\[[^\]]*\]|\([^)]*\)", x) and (not out or out[-1] != x):
+            out.append(x)
+    return out
+
+
+def video_transcript(url: str, language: str = "en"):
+    """The spoken words of a video on any site, from the captions its page publishes."""
+    target, why = public_url(url)
+    if not target:
+        return {"ok": False, "error": why}
     try:
-        from youtube_transcript_api import YouTubeTranscriptApi
-    except ImportError:
-        return {"ok": False, "error": "youtube-transcript-api is not installed (pip install youtube-transcript-api)"}
-    langs = [language, "en", "en-US", "en-GB", "hi"] if language else ["en"]
-    try:
-        if hasattr(YouTubeTranscriptApi, "fetch") or not hasattr(YouTubeTranscriptApi, "get_transcript"):
-            api = YouTubeTranscriptApi()
-            try:
-                fetched = api.fetch(vid, languages=langs)
-            except Exception:
-                listing = api.list(vid)
-                first = next(iter(listing))
-                fetched = (first.translate("en") if getattr(first, "is_translatable", False)
-                           and not first.language_code.startswith("en") else first).fetch()
-        else:
-            fetched = YouTubeTranscriptApi.get_transcript(vid, languages=langs)
+        page, _ctype, final = _get(target)
     except Exception as e:
-        name = type(e).__name__
-        why = {"TranscriptsDisabled": "captions are turned off for this video",
-               "NoTranscriptFound": "this video has no captions in a usable language",
-               "VideoUnavailable": "the video is unavailable",
-               "RequestBlocked": "YouTube refused the request from this network",
-               "IpBlocked": "YouTube refused the request from this network"}.get(name, f"{name}: {str(e)[:160]}")
-        return {"ok": False, "error": f"could not get the transcript: {why}"}
-    lines = _snippets(fetched)
-    if not lines:
-        return {"ok": False, "error": "the transcript was empty"}
-    text, cut = _trim(" ".join(lines))
-    return {"ok": True, "video_id": vid, "url": f"https://www.youtube.com/watch?v={vid}", "text": text,
-            **({"truncated": True} if cut else {})}
+        return {"ok": False, "error": f"could not fetch the page: {type(e).__name__}: {str(e)[:160]}"}
+    tracks = caption_tracks(page, final)
+    if not tracks:
+        return {"ok": False, "error": "this page publishes no captions",
+                "try": "play the video and use listen_internal_audio to hear what is said"}
+    want = (language or "en").lower()
+    tracks.sort(key=lambda t: (not t[1].startswith(want), not t[1].startswith("en"), not t[1]))
+    for cap_url, _lang in tracks[:4]:
+        ok, why = public_url(cap_url)
+        if not ok:
+            continue
+        try:
+            raw, _c, _f = _get(cap_url)
+        except Exception:
+            continue
+        lines = caption_text(raw)
+        if lines:
+            text, cut = _trim(" ".join(lines))
+            return {"ok": True, "url": final, "captions": cap_url, "text": text,
+                    **({"truncated": True} if cut else {})}
+    return {"ok": False, "error": "the page lists captions, but none could be read",
+            "try": "play the video and use listen_internal_audio to hear what is said"}
 
 
 # ---- feeds ------------------------------------------------------------------------------

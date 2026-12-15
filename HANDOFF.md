@@ -1009,9 +1009,9 @@ watches the screen and acts on its own, and the result is spoken when it ends.
 | `activities.py` | `Manager`: one activity at a time (a new one replaces the old), stop on "stop" / Win+Shift+X (`HOTKEY_STOP`) / `stop_activity`, `max_seconds` limit, PAUSES while another window is in front (keys must not land there; gives up after 120 s), live progress in the status pill, `on_end` -> spoken result + mood gesture (won: cheer, lost: facepalm, draw: shrug). She walks clear of the activity's region (`avatar.keep_clear_of`) and takes the new "playing" pose |
 | `perception.py` | `Grabber` (dxcam Desktop Duplication on Windows, mss fallback; region clipped to the screen), `changed()` frame diff, `playfield()` trims page margins / borders, local OCR (winocr, else Tesseract), `Hands` (no pyautogui pauses, pydirectinput scan codes for DirectX games, wheel puts the pointer back) |
 | `loops.py` | `LoopActivity`: scroll / keys / hold / click / type / sequence, every N s, until stopped / count / seconds / end (3 repeats with no change) / text appears / text gone. `adjust` (faster, slower, direction, amount) while running. Closing / deleting keys are refused (Alt+F4, Ctrl+W, Delete, Win+L, ...) |
-| `games.py` | Turn-based, any app or site: board read from pixels (tic-tac-toe grid lines by morphology, Connect Four holes by Hough circles, 2048 by tile colour with OCR fallback); "mine" = the cells her own clicks filled, so mark style does not matter; exact solvers (minimax; negamax alpha-beta depth 6; expectimax depth 2). Waits for the opponent's move by watching the board |
-| `reflex.py` | Real time. Flappy: half-resolution detection at ~56 fps, pipes and gap (longest open run at three columns, tracked through occlusion), bird (saturated, not background or pipe colour); gravity, flap speed and input lag MEASURED online; each decision simulates flap vs no-flap over 0.8 s with the real decision rate and lag, with a margin that grows with prediction time. Runner (Chrome dino and clones): ground + runner found, low obstacle -> jump, high -> duck, look-ahead grows with speed. `ReactActivity`: on change / colour / text -> key or click |
-| `core/toolset/activities.py` | Tools `start_repeating`, `play_game`, `react_when`, `adjust_activity`, `stop_activity`, `activity_status`; the prompt sends anything continuous here instead of repeated scroll / hotkey calls. The three acting tools are also checked against administrator windows (`elevation.py`) |
+| `games.py` | REMOVED 2026-12-15 (no game built in; see section "No game or app built in") |
+| `reflex.py` | Real time, no game built in: `ReactActivity` reacts when an area changes, a colour appears or words appear (key or click), many times a second. The Flappy Bird and runner controllers were REMOVED 2026-12-15 |
+| `core/toolset/activities.py` | Tools `start_repeating`, `react_when`, `adjust_activity`, `stop_activity`, `activity_status`; the prompt sends anything continuous here instead of repeated scroll / hotkey calls. The three acting tools are also checked against administrator windows (`elevation.py`) |
 
 **Libraries.** `numpy`, `opencv-python` (requirements.txt); `dxcam`, `winocr`, `pydirectinput`
 (`requirements-play.txt`, Windows only, optional -- everything falls back to mss / Tesseract /
@@ -1192,8 +1192,8 @@ stop does, observations give way. Soak test unchanged (flat).
 
 ## 45. Learning any game, then playing it fairly (2026-10-12: "first lookup the rules ... generic than specific")
 
-`game_play.py` + tools in `core/toolset/gameplay.py`; the built-in players (games.py, reflex.py)
-stay for the games they cover.
+`game_play.py` + tools in `core/toolset/gameplay.py`. Since 2026-12-15 this is the ONLY way any game is
+played: the built-in players (games.py, the reflex.py game controllers, play_game) were removed.
 
 | Part | What |
 |---|---|
@@ -1591,7 +1591,7 @@ replanned. After a step that failed or changed nothing, the planner thinks harde
 90)`; normal steps stay "low", 45 s). If the planner does not answer, the eyes plan that step alone (the old
 behaviour). Settings: `OPERATOR_PLANNER`, `OPERATOR_PLANNER_EFFORT`. The result carries the plan and facts.
 
-**core/wordplay.py: letter-feedback games (Wordle and its kind).** Reads the board's own tile labels ("1st
+**core/wordplay.py (REMOVED 2026-12-15, kept here as history): letter-feedback games.** Reads the board's own tile labels ("1st
 letter, C, absent"), states what is KNOWN for the planner (pattern of letters in place, letters in the word
 with the places they are not, letters out, letters seen twice), and checks a planned guess against all of it:
 a guess the board rules out is not typed -- the planner is told why and thinks again (up to twice). It never
@@ -1890,3 +1890,30 @@ recogniser from the finished file.
 TODO: finish checks; deploy; restart; run scorecard; reader trial with lightning; then the lifelike work
 (body and cloth motion, personality, staying out of the way, dancing to music, interacting with windows).
 The PC has untracked test leftovers: tools/jobs/coder_escape.txt, Documents\Eva\code\_contain_test_*.
+
+
+## No game or app built in (2026-12-15)
+
+The person: "there shouldn't be anything specific to a particular game or any kind of application ... it
+has to be generic, it has to learn by itself". Eva now works things out from what she sees; the scenario
+suite's games are test cases only, never something the code is written around.
+
+Removed: `games.py` (tic-tac-toe, Connect Four, 2048 solvers and board readers), the Flappy Bird and runner
+controllers in `reflex.py`, the `play_game` tool, `tools/play_lab/`, `core/wordplay.py` and the operator's
+word-game hooks (tile labels, letter colours, guess checks, the `board` reply field), the chess board
+detection in `core/locate.py` (squares a1..h8, the `square` answer), the app alias table in
+`app_resolver.py`, the title lists of video sites / call apps / games / browsers / editors in
+`world_sensor.py` and `media.py`, and `youtube_transcript`.
+
+Generic replacements:
+- Games: `game_play.py` (look up the rules, save a rules card, play move by move with the operator);
+  `react_when` for anything real time.
+- Clicks on canvases: the labelled grid (`cell`), words (`find`), learned pictures (`find_image`); a click
+  that changed nothing where it landed is a miss, diagnosed with app-neutral advice and not repeated.
+- What a window is doing: `win_signals.py`, from Windows' own signals -- the app using the microphone
+  (call), playing sound (video/media), recognised by Game Bar (game), the person's default browser
+  (browser), a text caret (editor). `media.is_playing(hwnd)` keeps her body off playing videos.
+- Starting apps: PATH, App Paths, the Start menu (Get-StartApps included) and install folders; no table.
+- A video's words: `video_transcript` reads the caption tracks any page publishes (WebVTT, SRT, TTML,
+  timed-text XML); with none, play it and `listen_internal_audio`.
+- Long replies as a file (`LONG_REPLY_TARGET = "file"`) open in the person's own app for .txt files.

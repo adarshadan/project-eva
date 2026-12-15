@@ -10,56 +10,22 @@ Pure stdlib + config: no Qt and no pygetwindow at import time, so the checks
 and any headless process can use it with fake probes.
 """
 import math
-import re
 import time
 
 import config
 
 KINDS = ("editor", "browser", "video", "game", "call", "notification", "other")
 
-# Checked in this order: call and video titles often also mention a browser,
-# and an editor title can contain a word that looks like a game.
-_CALL = ("zoom", "teams", "meet", "webex", "skype", "discord", "whereby", "goto meeting")
-_VIDEO = ("youtube", "netflix", "vlc", "mpv", "prime video", "disney+", "hulu", "twitch")
-_GAME = ("steam", "epic games", "minecraft", "roblox", "valorant", "fortnite", "league of legends",
-         "dota", "counter-strike", "cs2", "overwatch", "world of warcraft", "starcraft")
-_BROWSER = ("chrome", "edge", "firefox", "opera", "brave", "vivaldi", "safari", "arc")
-_EDITOR = ("notepad", "vim", "nvim", "emacs", "code", "word", "wordpad", "excel", "powerpoint",
-           "outlook", "sublime", "pycharm", "intellij", "android studio", "text editor", "writer",
-           "calc", "libreoffice", "obsidian", "typora", "postman")
-
-
-def _mentions(title: str, words) -> bool:
-    """Whole-word, case-insensitive keyword match ("Edge" yes, "knowledge" no)."""
-    for word in words:
-        if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", title):
-            return True
-    return False
-
-
-def classify_title(title: str) -> str:
-    """A coarse kind from a window title. Cosmetic only; checked in order."""
-    t = (title or "").lower()
-    if not t:
-        return "other"
-    if _mentions(t, _CALL):
-        return "call"
-    if _mentions(t, _VIDEO):
-        return "video"
-    if _mentions(t, _GAME):
-        return "game"
-    if _mentions(t, _BROWSER):
-        return "browser"
-    if _mentions(t, _EDITOR):
-        return "editor"
-    return "other"
+# A window's kind comes from Windows' own signals (win_signals.kind_of, through the optional probe
+# kind(hwnd)), never from a list of app names in its title (2026-12-15: no app is known in advance).
 
 
 class WorldSensor:
     """`probes` is read-only and duck-typed (see e.g. eva_app/life.py):
     cursor() -> (x, y), foreground() -> {"title", "rect"}, screen() -> (w, h),
     eva_rect() -> (l, t, r, b), idle_seconds() -> float, typing_rate() -> float,
-    windows() -> [(hwnd, title, (l, t, r, b))]; optional hidden(hwnd) -> bool (minimised / cloaked)."""
+    windows() -> [(hwnd, title, (l, t, r, b))]; optional hidden(hwnd) -> bool (minimised / cloaked);
+    optional kind(hwnd) -> one of KINDS, from Windows' signals (win_signals.kind_of)."""
 
     SCAN_INTERVAL = 0.5        # window enumeration is the only heavy read: 2 Hz
     NEW_TTL = 3.0              # a new-window event stays reportable this long
@@ -80,6 +46,16 @@ class WorldSensor:
         self._aff = []             # compact window list from the last scan (Phase 5)
 
     # -- defensive readers -------------------------------------------------------------------
+    def _kind(self, hwnd):
+        probe = getattr(self._probes, "kind", None)
+        if probe is None or hwnd is None:
+            return "other"
+        try:
+            k = probe(hwnd)
+        except Exception:
+            return "other"
+        return k if k in KINDS else "other"
+
     @staticmethod
     def _tuple4(value):
         try:
@@ -141,7 +117,7 @@ class WorldSensor:
                     continue
             except Exception:
                 pass
-            out.append({"id": hwnd, "rect": list(r), "kind": classify_title(str(title or "")), "z": z})
+            out.append({"id": hwnd, "rect": list(r), "kind": self._kind(hwnd), "z": z})
             if len(out) >= self.KEEP_WINDOWS:
                 break
         return out
@@ -182,7 +158,7 @@ class WorldSensor:
             fg = {}
         title = str(fg.get("title") or "")[:80]
         rect = self._tuple4(fg.get("rect")) if fg.get("rect") else None
-        kind = classify_title(title)
+        kind = self._kind(fg.get("hwnd"))
         # full screen = the whole monitor, taskbar included. A maximised window stops at the taskbar
         # (about 95 % of the height), so it must NOT count -- or she would sit in focus mode all day.
         full = bool(rect and sw > 0 and sh > 0

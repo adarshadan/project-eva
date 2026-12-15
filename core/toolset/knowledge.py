@@ -50,10 +50,10 @@ register("read_web_page", "Read a public web page as clean text, fast, without o
          {"url": STR()}, ["url"],
          surface=S.BROWSER, effect=E.OBSERVE, fn=web_reach.read_web_page, deadline=75, verb="read", web=True,
          describe=lambda a: "Reading the page")
-register("youtube_transcript", "Get the spoken words of a YouTube video (its captions) to summarise or "
-         "answer questions about it.",
-         {"url": STR("The video's address or id."), "language": STR("Preferred caption language, default en.")},
-         ["url"], surface=S.BROWSER, effect=E.OBSERVE, fn=web_reach.youtube_transcript, deadline=60,
+register("video_transcript", "Get the spoken words of a video on any site (the captions its page publishes) "
+         "to summarise or answer questions about it. If the page has none, play it and use listen_internal_audio.",
+         {"url": STR("The video page's address."), "language": STR("Preferred caption language, default en.")},
+         ["url"], surface=S.BROWSER, effect=E.OBSERVE, fn=web_reach.video_transcript, deadline=60,
          verb="read", web=True, describe=lambda a: "Getting the video's transcript")
 
 

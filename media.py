@@ -8,15 +8,16 @@ is shared, so she now keeps her body off video windows: she points at them
 from where she is, and does not fight a video or Picture-in-Picture window for
 the top of the z-order. Qt-free; the Windows lookups fail soft.
 """
-import re
 import sys
 
-VIDEO_TITLE = re.compile(r"(- YouTube( - |$)|Picture[- ]in[- ]Picture|Netflix|Prime Video|Disney\+|Hotstar|JioCinema|"
-                         r"Twitch|Vimeo|VLC media player|Movies & TV|Media Player|\.(mp4|mkv|avi|mov|webm)\b)", re.I)
-
-
-def is_video_title(title) -> bool:
-    return bool(VIDEO_TITLE.search(title or ""))
+def is_playing(hwnd) -> bool:
+    """The window's program is playing sound right now -- Windows' own audio sessions, for any player or
+    site; no list of video sites (2026-12-15)."""
+    try:
+        import win_signals
+        return win_signals.playing(hwnd)
+    except Exception:
+        return False
 
 
 def window_title(hwnd) -> str:
@@ -47,4 +48,4 @@ def window_at(x, y):
 
 
 def video_at(x, y) -> bool:
-    return is_video_title(window_title(window_at(x, y)))
+    return is_playing(window_at(x, y))

@@ -42,8 +42,6 @@ WATCH_AFTER = 8           # a video in front and no input for this long: she wat
 BORED_GAP = (70, 160)     # seconds between bored moments at boredom 2 (halved at 3)
 RUN_GAP = 20 * 60         # at most one run-around every 20 minutes
 RUN_QUIET = 10            # ... and only when the person has not touched anything for 10 s
-# A window title that means a video is playing in front (media.py, shared with the performer).
-from media import VIDEO_TITLE  # noqa: E402
 
 
 class Life:

@@ -23,11 +23,10 @@ python-docx
 Pillow
 # Connected services (MCP client). 1.x: the 2.x client API is different.
 mcp>=1.9,<2
-# Fast internet reading: feeds and YouTube captions.
+# Fast internet reading: feeds.
 feedparser
-youtube-transcript-api>=1.0
-# Continuous activities (loops.py, games.py, reflex.py): board reading and
-# real-time play look at the screen with numpy + OpenCV.
+# Continuous activities (loops.py, reflex.py) and the screen locator look at the screen with
+# numpy + OpenCV.
 numpy
 opencv-python
 # Windows Search index (file_index.py) through ADODB; pywinauto already needs it.

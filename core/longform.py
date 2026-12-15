@@ -13,9 +13,9 @@ So the framework decides. Every reply passes through shape():
     short line, and the full text goes to her message bubble and the chat
     window (2026-10-11: "she does [not] need to put the long responses in
     notepad but instead put in the bubble ... available to reference in the
-    chat window"). config.LONG_REPLY_TARGET = "notepad" restores the old
+    chat window"). config.LONG_REPLY_TARGET = "file" restores the old
     behaviour: the text is written to Documents\\Eva\\<date time> - <first
-    words>.txt and opened in Notepad.
+    words>.txt and opened in the person's own app for text files.
 Lines said WHILE working are held to the same limit: a long one is cut to its
 first sentence, or not spoken at all.
 """
@@ -132,14 +132,18 @@ def default_folder() -> str:
 class LongForm:
     def __init__(self, folder=None, opener=None, clock=time.localtime):
         self.folder = folder or default_folder()
-        self._open = opener          # (path) -> None; default: Notepad via launch_app
+        self._open = opener          # (path) -> None; default: the person's own app for text files
         self._clock = clock
 
     def _open_file(self, path):
         if self._open is not None:
             return self._open(path)
-        import desktop_control as dc
-        return dc.launch_app("notepad", path)
+        # whatever app the person has chosen for .txt files (2026-12-15: no app built in)
+        try:
+            os.startfile(path)                     # noqa: S606 -- a file Eva just wrote, opened by Windows' choice
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:160]}
 
     def save(self, text: str) -> str:
         os.makedirs(self.folder, exist_ok=True)
@@ -159,8 +163,8 @@ class LongForm:
     def shape_ex(self, reply: str, read_aloud: bool = False):
         """(said, shown). A short reply is both. A long one: she says one
         short line and the bubble / chat window show the whole text -- or,
-        with LONG_REPLY_TARGET = "notepad", it is saved and opened in
-        Notepad and both are the one line about that."""
+        with LONG_REPLY_TARGET = "file" ("notepad" still accepted), it is saved and opened in the
+        person's own text app, and both are the one line about that."""
         if not reply:
             return reply, reply
         text = strip_filler(reply)
@@ -170,19 +174,19 @@ class LongForm:
         cap = limit()
         if cap <= 0 or len(text) <= cap or is_conversational(text):
             return text, text
-        if target() != "notepad":
+        if target() not in ("file", "notepad"):
             log.info(f"Long reply ({len(text)} chars) shown in the bubble and the chat window")
             return spoken_line(text), text
-        line = self._to_notepad(text)
+        line = self._to_file(text)
         return line, line
 
-    def _to_notepad(self, text):
+    def _to_file(self, text):
         try:
             path = self.save(text)
             opened = self._open_file(path)
             ok = not (isinstance(opened, dict) and opened.get("ok") is False)
             log.info(f"Long reply ({len(text)} chars) written to {path}; opened={ok}")
-            return "I've put that in Notepad for you." if ok else f"I've saved that to {os.path.basename(path)} in Documents, Eva."
+            return "I've opened that as a text file for you." if ok else f"I've saved that to {os.path.basename(path)} in Documents, Eva."
         except Exception:
             log.exception("Could not write the long reply to a file -- saying the first sentence")
             return first_sentence(text)

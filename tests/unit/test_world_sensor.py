@@ -49,26 +49,16 @@ class FakeProbes:
         return hwnd in self.hidden_ids
 
 
-@pytest.mark.parametrize(
-    ("title", "expected"),
-    [
-        ("Zoom Meeting", "call"),
-        ("Microsoft Teams - Chrome", "call"),
-        ("YouTube - Google Chrome", "video"),
-        ("Steam", "game"),
-        ("Mail - Chrome", "browser"),
-        ("Edge", "browser"),
-        ("Knowledge Base", "other"),
-        ("notes.txt - Notepad", "editor"),
-        ("Calculator", "other"),
-        ("", "other"),
-        (None, "other"),
-    ],
-)
-def test_classify_title(title, expected):
-    kind = world_sensor.classify_title(title)
-    assert kind == expected
-    assert kind in world_sensor.KINDS
+def test_kind_comes_from_the_probe_never_from_the_title():
+    """2026-12-15: no list of app names; Windows' signals (win_signals.kind_of) say what a window is."""
+    probes = FakeProbes()
+    sensor = world_sensor.WorldSensor(probes, clock=lambda: 100.0)
+    assert sensor.sample()["window"]["kind"] == "other"          # no kind probe: nothing guessed from "Notepad"
+    probes.kind = lambda hwnd: {1: "editor"}.get(hwnd, "other")
+    assert sensor.sample()["window"]["kind"] == "editor"
+    probes.kind = lambda hwnd: "made-up"
+    assert sensor.sample()["window"]["kind"] == "other"          # only known kinds
+    assert not hasattr(world_sensor, "classify_title")
 
 
 def test_sample_shape_and_values():
@@ -116,11 +106,13 @@ def test_focus_modes():
     clock = {"t": 100.0}
     sensor = world_sensor.WorldSensor(probes, clock=lambda: clock["t"])
 
-    probes.title = "Zoom Meeting"
+    probes.title = "Weekly sync"
+    probes.kind = lambda hwnd: "call"                              # the app is using the microphone
     w = sensor.sample()
     assert w["window"]["kind"] == "call" and w["focus"] is True
 
     # Full-screen triggers focus.
+    probes.kind = lambda hwnd: "editor"
     probes.title, probes.rect = "notes.txt - Notepad", (0, 0, 1920, 1080)
     w = sensor.sample()
     assert w["full"] is True and w["focus"] is True

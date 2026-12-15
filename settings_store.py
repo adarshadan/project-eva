@@ -43,7 +43,7 @@ SETTINGS = [
     _s("TTS_VOICE", "Voice", "choice", "Speech", choices=VOICES),
     _s("LONG_REPLY_CHARS", "Say aloud up to (characters)", "int", "Speech", lo=40, hi=2000, step=20,
        help="longer replies go to the bubble and the chat window"),
-    _s("LONG_REPLY_TARGET", "Long replies go to", "choice", "Speech", choices=["bubble", "notepad"]),
+    _s("LONG_REPLY_TARGET", "Long replies go to", "choice", "Speech", choices=["bubble", "file"]),
     _s("BARGE_IN", "Talking over her stops her", "bool", "Speech"),
     _s("TTS_BACKEND", "Her voice service", "choice", "Speech", choices=["nvidia", "edge"],
        help="nvidia: NVIDIA Magpie with your model key (starts speaking sooner); edge: Microsoft Edge. "

@@ -105,7 +105,8 @@ def install(ctx):
 
         def video_window(self):
             fg = dc.get_foreground_app()
-            if not fg.get("handle") or not life_mod.VIDEO_TITLE.search(fg.get("title") or ""):
+            import media
+            if not fg.get("handle") or not media.is_playing(fg["handle"]):
                 return None
             r = dc.get_window_rect(fg["handle"])
             return (fg["handle"], (r["left"], r["top"], r["right"], r["bottom"])) if r else None
@@ -190,6 +191,12 @@ def install(ctx):
                 except Exception:
                     rect = None
             return {"title": title, "rect": rect, "hwnd": handle}
+
+        @staticmethod
+        def kind(hwnd):
+            """Windows' own signals for what the window is doing (win_signals.py) -- no app names."""
+            import win_signals
+            return win_signals.kind_of(hwnd)
 
         @staticmethod
         def hidden(hwnd):

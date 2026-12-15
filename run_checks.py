@@ -890,7 +890,7 @@ def finding_things_and_hearing_right():
         pass
     from core import prompt
     p = prompt.build("")
-    assert "HEARD SPEECH IS A GUESS" in p and "Did you mean Wordle?" in p
+    assert "HEARD SPEECH IS A GUESS" in p and "Did you mean Kathmandu?" in p
 
     # 6. honesty: a done-claim with no tool call is challenged; a stage direction is not spoken
     from core.agent import claim_without_action, clean_reply
@@ -3752,7 +3752,7 @@ def app_resolution():
     assert ar.best_match("brave", cands)[0] == "b"          # not the uninstaller
     assert ar.best_match("word", cands)[0] == "w"
     assert ar.best_match("photoshop", cands) is None
-    assert ar._ALIASES["word"] == "winword"
+    assert not hasattr(ar, "_ALIASES"), "no table of app names: the Start menu finds them"
     # nothing found anywhere -> a clean miss with suggestions, never a guess
     saved = (ar._start_menu_shortcuts, ar._store_apps, ar._install_dir_hits, ar._app_paths_registry)
     ar._start_menu_shortcuts = lambda: [("Bravo Tools", "x")]
@@ -4669,27 +4669,15 @@ def web_reading_falls_back_and_refuses_private():
                 "title": "One", "link": "https://example.com/1", "published": "", "summary": "First"}, f
     finally:
         socket.getaddrinfo = real_dns
-    for u, vid in (("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3", "dQw4w9WgXcQ"),
-                   ("youtu.be/dQw4w9WgXcQ", "dQw4w9WgXcQ"), ("https://youtube.com/shorts/dQw4w9WgXcQ", "dQw4w9WgXcQ"),
-                   ("https://example.com/watch?v=dQw4w9WgXcQ", None)):
-        assert wr.video_id(u) == vid, u
-    fake_mod = types.ModuleType("youtube_transcript_api")
-
-    class Api:
-        def fetch(self, vid, languages=("en",)):
-            return [types.SimpleNamespace(text="hello"), types.SimpleNamespace(text="hello"),
-                    types.SimpleNamespace(text="[Music]"), types.SimpleNamespace(text="world")]
-    fake_mod.YouTubeTranscriptApi = Api
-    saved = sys.modules.get("youtube_transcript_api")
-    sys.modules["youtube_transcript_api"] = fake_mod
-    try:
-        r = wr.youtube_transcript("https://youtu.be/dQw4w9WgXcQ")
-        assert r["ok"] and r["text"] == "hello world", r
-    finally:
-        if saved is None:
-            sys.modules.pop("youtube_transcript_api", None)
-        else:
-            sys.modules["youtube_transcript_api"] = saved
+    # a video's captions on any site: the tracks its page publishes, read the same way everywhere
+    page = ('<video><track kind="captions" src="/subs/en.vtt" srclang="en"><track kind="chapters" src="/c.vtt">'
+            '</video><script>{"tracks":[{"url":"https:\\/\\/cdn.example.org\\/x\\/timedtext?id=1\\u0026lang=hi"}]}</script>')
+    tr = wr.caption_tracks(page, "https://videos.example.net/watch/1")
+    assert tr == [("https://videos.example.net/subs/en.vtt", "en"), ("https://cdn.example.org/x/timedtext?id=1&lang=hi", "hi")], tr
+    assert wr.caption_text("WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nhello\n\n00:00:02.000 --> 00:00:03.000\n"
+                           "hello\n[Music]\nworld\n") == ["hello", "world"]
+    assert wr.caption_text('<tt><body><p begin="0s">one <span>two</span></p><p>three</p></body></tt>') == ["one two", "three"]
+    assert not hasattr(wr, "youtube_transcript"), "no site is built in"
 
 
 def schedules_repeat_and_pause_themselves():
@@ -4892,7 +4880,7 @@ def the_skill_library_is_complete_licensed_and_searchable():
         for query, expected in (("word document report", "docx"), ("excel spreadsheet budget", "xlsx"),
                                 ("triage my email inbox", "email-inbox-triage"), ("summarise a pdf", "pdf"),
                                 ("translate text to hindi", "language-translator"), ("update my cv", "resume-tailor"),
-                                ("debug python error", "systematic-debugging"), ("youtube video summary", "youtube-summary"),
+                                ("debug python error", "systematic-debugging"), ("summarise this video", "video-summary"),
                                 ("financial model dcf", "dcf-model"), ("tidy downloads folder", "tidy-a-folder")):
             names = [s.name for s in skills.LIBRARY.search(query, 4)]
             assert expected in names, (query, names)
@@ -4932,7 +4920,7 @@ def animation_follows_the_task():
     assert activity.for_tool("no_such_tool") is None
     # the loaded skill sets the task-level pose
     for name, act in (("web-research", "searching"), ("write-a-document", "writing"),
-                      ("tidy-a-folder", "organizing"), ("youtube-summary", "reading"),
+                      ("tidy-a-folder", "organizing"), ("video-summary", "reading"),
                       ("dcf-model", "writing"), ("systematic-debugging", "working")):
         assert activity.for_skill(name) == act, (name, activity.for_skill(name))
     assert activity.for_skill("mystery") == "thinking"
@@ -4949,7 +4937,7 @@ def animation_follows_the_task():
 # ---------------------------------------------------------------------------
 def long_replies_go_to_the_bubble():
     """2026-10-11: long replies go to the persistent bubble and the chat
-    window, not Notepad; Notepad stays available as LONG_REPLY_TARGET."""
+    window; a text file (opened in the person's own text app) stays available as LONG_REPLY_TARGET."""
     import tempfile
     import config
     from core.longform import LongForm, strip_filler
@@ -4968,12 +4956,12 @@ def long_replies_go_to_the_bubble():
             assert lf.shape_ex(listing) == ("Here are four places.", listing), "a list's lead-in is said, the list shown"
             assert lf.shape(essay) == said, "shape() is the spoken line"
             assert not opened and not os.listdir(d), "nothing goes to Notepad by default"
-            config.LONG_REPLY_TARGET = "notepad"
+            config.LONG_REPLY_TARGET = "file"
             said, shown = lf.shape_ex(essay)
-            assert said == shown == "I've put that in Notepad for you." and len(opened) == 1
+            assert said == shown == "I've opened that as a text file for you." and len(opened) == 1
             assert open(opened[0], encoding="utf-8").read().strip() == essay.strip(), "the file holds the full text"
             lf2 = LongForm(folder=d, opener=lambda path: {"ok": False})
-            assert "saved that to" in lf2.shape(essay), "if Notepad fails she says where the file is"
+            assert "saved that to" in lf2.shape(essay), "if opening fails she says where the file is"
         finally:
             config.LONG_REPLY_TARGET = real
     assert strip_filler("Done. Let me know if you need anything else!") == "Done."
@@ -5228,8 +5216,9 @@ def her_body_answers_more_moments():
     assert not any(c[0] in ("set_activity",) and c[1] == ("nap",) for c in calls), "no dozing through the film"
     probes.vid = None
     assert L.tick() == "stopped_watching" and calls[-1][0] == "stop_watching"
-    assert life.VIDEO_TITLE.search("Google's new carbon - YouTube - Opera") and \
-        not life.VIDEO_TITLE.search("config.py - Notepad++")
+    import media
+    assert not hasattr(media, "VIDEO_TITLE") and "media.is_playing" in _source("main"), \
+        "a playing video is Windows' audio session, not a list of site names"
     ui = open(os.path.join(here, "avatar_ui.py"), encoding="utf-8").read()
     wv = ui.split("def watch_video")[1].split("def stop_watching")[0]
     assert "over = " in wv and "self.walk_to(tx, sb" in wv, "beside the video, never over it"
@@ -5266,7 +5255,7 @@ def the_video_crash_root_cause_is_fixed():
     # kept, because they are right regardless: no z-order tug of war with a PiP window; stacks at a freeze
     main_src = _source("main")
     zt = main_src.split("def zorder_tick")[1].split("_aui.keep_on_top()")[0]
-    assert "media.is_video_title(media.window_title(cover))" in zt
+    assert "media.is_playing(cover)" in zt
     wd = open(os.path.join(here, "gui_watchdog.py"), encoding="utf-8").read()
     assert wd.index("logger.dump_all_threads(") < wd.index("report = self.stacks()")
     # media keys and a busy vision service
@@ -5698,7 +5687,7 @@ def eva_knows_where_her_own_code_is():
     p = prompt.build()
     here = os.path.dirname(os.path.abspath(__file__))
     assert here in p and "never search the disk for yourself" in p
-    assert "Never open\n  Notepad and type a reply yourself" in prompt.SYSTEM_PROMPT
+    assert "Never open\n  an editor and type a reply yourself" in prompt.SYSTEM_PROMPT
 
 
 def eva_is_half_size():
@@ -5754,7 +5743,7 @@ def the_chat_box_is_legible_in_dark_mode_and_on_screen():
     assert "def paintEvent" in panel and "PANEL_BG" in panel, "the panel paints its own opaque background"
     floating = ui[ui.index("class FloatingBubble"):ui.index("class StatusPill")]
     assert "p.setBrush(bubble_brush(r, self._bg))" in floating and "QPalette.WindowText, self._fg" in floating
-    assert "Show all" in floating and "Notepad" in floating and "60000" in floating and "_hover" in floating
+    assert "Show all" in floating and "Open as text" in floating and "60000" in floating and "_hover" in floating
     assert "base.darker(" in ui and "lighter(" not in ui, "the gradient only darkens: contrast never drops"
 
     # every colour scheme: each text colour >= 4.5:1 on its bubble (WCAG AA)
@@ -6475,9 +6464,11 @@ def the_world_sensor_sees_without_touching():
             self.idle = 2.4
             self.keys = 0.0
             self.windows_list = [(1, "notes.txt - Notepad", (100, 100, 900, 700))]
+            self.kinds = {1: "editor"}             # Windows' signals (win_signals.kind_of), never the title
 
         def cursor(self): return self.cursor_pos
-        def foreground(self): return {"title": self.title, "rect": self.rect}
+        def kind(self, hwnd): return self.kinds.get(hwnd, "other")
+        def foreground(self): return {"title": self.title, "rect": self.rect, "hwnd": 1}
         def screen(self): return self.screen_size
         def eva_rect(self): return self.eva
         def idle_seconds(self): return self.idle
@@ -6506,10 +6497,10 @@ def the_world_sensor_sees_without_touching():
     assert w["new"] is None, "the first sample must not announce every window that already exists"
 
     # -- focus: a call, a full-screen window, or fast typing -------------------------------
-    probes.title = "Zoom Meeting"
+    probes.title, probes.kinds = "Weekly sync", {1: "call"}          # the app is using the microphone
     w = sensor.sample()
     assert w["window"]["kind"] == "call" and w["focus"] is True
-    probes.title, probes.rect = "notes.txt - Notepad", (0, 0, 1920, 1080)
+    probes.title, probes.rect, probes.kinds = "notes.txt - Notepad", (0, 0, 1920, 1080), {1: "editor"}
     w = sensor.sample()
     assert w["full"] is True and w["focus"] is True
     # a MAXIMISED window stops at the taskbar: not full screen, so she does not sit in focus mode all day

@@ -17,7 +17,7 @@ from logger import get_logger
 
 log = get_logger(__name__)
 
-TOOLS = {"read_web_page", "page_read", "youtube_transcript", "browser_extract"}
+TOOLS = {"read_web_page", "page_read", "video_transcript", "browser_extract"}
 PROMPT = """You read long text for an assistant named Eva so she does not have to. The person asked Eva:
 
   {request}

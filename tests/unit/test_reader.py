@@ -20,7 +20,7 @@ def _reset_reader_state():
 def test_wanted_filters_by_tool_length_and_config(monkeypatch):
     long = {"ok": True, "url": "https://example.org/a", "title": "A page", "text": "x" * 8000}
     assert reader.wanted("read_web_page", long) is True
-    assert reader.wanted("youtube_transcript", long) is True
+    assert reader.wanted("video_transcript", long) is True
     assert reader.wanted("read_file", long) is False
     assert reader.wanted("read_web_page", {"text": "short"}) is False
     assert reader.wanted("read_web_page", "not a dict") is False

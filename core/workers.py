@@ -39,7 +39,7 @@ from logger import get_logger
 
 log = get_logger(__name__)
 
-READ_ONLY_TOOLS = {"read_web_page", "youtube_transcript", "read_feed", "search_files", "read_file",
+READ_ONLY_TOOLS = {"read_web_page", "video_transcript", "read_feed", "search_files", "read_file",
                    "list_folder", "get_current_time", "system_info", "find_skill", "load_skill",
                    "read_skill_file", "recall", "find_files", "disk_space", "largest_files",
                    "duplicate_files", "startup_apps", "battery_status"}
