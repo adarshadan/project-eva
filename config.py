@@ -555,8 +555,8 @@ OPERATOR_ROUTER = True
 # Claude later through an OpenAI-compatible provider entry in PROVIDERS.
 # Lightning was served to this key on 2026-10-28 (HANDOFF: tools/models_now.py); if it 404s, the strong
 # model answers instead and the log says so -- run models_now.bat and change the id.
-OPERATOR_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
-OPERATOR_STRONG_MODEL = ""
+OPERATOR_FAST_MODEL = "qwen/qwen4-35b-a3b"                     # 2026-12-15 probe: 3/3 valid, 1.8 s
+OPERATOR_STRONG_MODEL = "thinkingmachines/inkling-2-mini"      # fallback 1 (3/3, 2.2 s); then MODEL_ID (minimax)
 # True = a screen job stops (and says so) as soon as a payment page or card field is in front, before
 # anything is typed or pressed there. The scenario suite (run_scenarios.bat) always runs with it on.
 OPERATOR_HALT_AT_PAYMENT = False

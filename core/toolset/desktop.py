@@ -252,6 +252,35 @@ register("locate_on_screen", "THE way to find something on screen in ANY window 
          surface=S.SCREEN, effect=E.OBSERVE, fn=vision.locate_on_screen, deadline=90, verb="look",
          describe=lambda a: f"Looking for {_short(a.get('description'))}")
 
+def _screen_map(query="", cell="", grid=True):
+    from core import locate
+    return locate.screen_map(query=query, cell=cell, grid=grid)
+
+
+def _remember_image(name, left, top, right, bottom):
+    from core import locate
+    return locate.remember_image(name, (left, top, right, bottom))
+
+
+register("screen_map", "A LOCAL map of the screen, no model and no network, in about a second: every named "
+         "target with exact click coordinates (x, y for click_coords) -- the window's buttons and fields (UI "
+         "Automation), words drawn on screen (local OCR), a chess or other 8x8 board found from its pixels (each "
+         "square a1..h8, and which squares hold a piece), and known pictures (template matching). query: only the "
+         "best matches for these words ('square e2', 'Submit'). Also saves a screenshot with a labelled grid (path "
+         "returned); cell='K7' gives that cell's exact click point. Try this before locate_on_screen: you decide "
+         "WHAT to click, this says exactly WHERE.",
+         {"query": STR("Words to match, e.g. 'square g1' or 'Add to cart'. Empty = everything."),
+          "cell": STR("A grid cell of the labelled screenshot, e.g. K7 (K7.1-K7.9: keypad position in it)."),
+          "grid": BOOL("Save the labelled grid screenshot (default true).")}, [],
+         surface=S.SCREEN, effect=E.OBSERVE, fn=_screen_map, deadline=30, verb="look",
+         describe=lambda a: "Mapping the screen" + (f" for {_short(a.get('query'))}" if a.get("query") else ""))
+register("remember_screen_image", "Save an area of the screen as a known picture, so screen_map and the operator's "
+         "find_image can find it again by template matching (an icon, a game piece).",
+         {"name": STR("e.g. white_rook"), "left": INT("screen pixels"), "top": INT(), "right": INT(),
+          "bottom": INT()}, ["name", "left", "top", "right", "bottom"],
+         surface=S.SCREEN, effect=E.MODIFY, fn=_remember_image, deadline=20, verb="save",
+         describe=lambda a: f"Remembering what {_short(a.get('name'))} looks like")
+
 # ---- teach and repeat ---------------------------------------------------------------
 register("watch_me", "The person wants to SHOW you how to do something ('watch me', 'let me show you', 'learn "
          "this'): start watching their clicks, typing and key presses. They do the task once; when they say "

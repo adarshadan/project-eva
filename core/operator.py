@@ -172,6 +172,14 @@ def _grid_line(obs):
         return ""
 
 
+def _board_line(obs):
+    from core import locate
+    try:
+        return locate.board_note(obs)
+    except Exception:
+        return ""
+
+
 def _template_line():
     """The known pictures find_image can look for (assets/templates/*.png), when there are any."""
     from core import locate
@@ -216,6 +224,7 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         + (f"{extra}\n" if extra else "")
         + f"\nThe screenshot is {w}x{h}. Numbered pink boxes mark the controls you can use:\n{mark_list(obs.get('marks') or [])}\n"
         + (_grid_line(obs) + "\n" if obs.get("grid") else "")
+        + (_board_line(obs) + "\n" if obs.get("squares") else "")
         + (_template_line() + "\n" if _template_line() else "") + "\n"
         "First LOOK: what is on the screen now, and did your last step do what it was meant to? Then decide the "
         "ONE action that this screen calls for.\n"
@@ -225,7 +234,8 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         'goal -- in a game: every result so far>"], "expect": "<what the screen will show if THIS action works>", '
         '"action": "<one of: click, double_click, '
         'right_click, type, key, scroll, wait, zoom, open_url, open_app, done, ask_person, stuck>", "mark": <number '
-        'of the box, for click/type/scroll/zoom>, "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "find": "<words shown on the screen to press, when no box '
+        'of the box, for click/type/scroll/zoom>, "square": "<a board square such as e2, when a chess board is '
+        'marked: lands in its middle>", "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "find": "<words shown on the screen to press, when no box '
         'fits: found and pressed exactly by the PC>", "cell": "<a grid cell such as D7 or D7.3, when no box and no words '
         'fit>", "find_image": "<the name of a known picture, if a list of them is given>", "nth": <which one of several '
         'matches of find_image, default 1>, "point": [x, y] (0-1000 normalised, ONLY if nothing else fits), "text": '
@@ -418,7 +428,7 @@ def parse_actions(raw, batch_max=BATCH_MAX):
             act = "look"                      # a closer look needs the picture
         if act not in TEXT_ACTIONS:
             continue
-        it = {k: v for k, v in it.items() if k not in ("point", "box", "cell")}   # no pixels or grid from text
+        it = {k: v for k, v in it.items() if k not in ("point", "box", "cell", "square")}   # no pixels or grid from text
         it["action"] = act
         if act in FINAL:
             if not out:
@@ -649,6 +659,12 @@ class Operator:
                     obs = self._look_again()
                     continue
                 self.pinned = None                     # it is gone: work with what is in front now
+            known = next((f for f in self._failures if f["key"] == recovery.action_key(act)
+                          and f["fp"] == obs.get("fp")), None)
+            if known:
+                history.append(f"not repeating {kind} {_brief(act)}: it already FAILED on this same screen "
+                               f"({known['cause']}) -- choose a different approach")
+                continue
             key = (kind, _mark_number(act.get("mark")), str(act.get("text") or act.get("keys") or act.get("url") or
                                                           act.get("app") or ""), tuple(act.get("point") or ()),
                    _where_named(act))
@@ -688,17 +704,34 @@ class Operator:
                 history.append(f"{done_text} -- FAILED: {str(result.get('error'))[:120]}")
                 obs = self._look_again()
                 continue
-            before = obs.get("fp")
+            before_obs = obs
             obs = self._look_again()
-            changed = bool(obs) and obs.get("fp") != before
+            changed = bool(obs) and obs.get("fp") != before_obs.get("fp")
             if kind in ("wait", "zoom"):
                 changed = True
+            # A click on a canvas is judged where it landed (chess, 2026-12-15: clicks on empty squares
+            # "changed the screen" -- the page's status line said "select a piece first" -- and were never
+            # noticed as misses): nothing changed THERE, or the click tool saw nothing change at all.
+            clicked = kind in ("click", "double_click", "right_click")
+            spot = _spot_changed(before_obs, obs, getattr(self, "_last_where", None)) if clicked else None
+            missed = clicked and (result.get("screen_changed") is False or spot is False)
+            elsewhere = bool(spot is False and changed)            # the screen changed, but not where clicked
+            if missed:
+                changed = False
+                self._fail(act, dict(result, missed=True, elsewhere=elsewhere), before_obs, obs, done_text)
+                self._recovering += 1
+            elif changed:
+                self._recovering, self._failures = 0, []
             if kind == "zoom":
                 self._zoom_shown = True                # the next look is the zoomed picture: stay on it
             elif changed:
                 self._text_misses = 0                  # the eyes moved the job on: text may try again
             unchanged = 0 if changed else unchanged + 1
-            history.append(f"{done_text} -- " + ("the screen changed" if changed else "the screen did NOT change"))
+            if missed:
+                history.append(f"{done_text} -- the spot you clicked did NOT change"
+                               + (" (only something elsewhere on the screen did)" if elsewhere else ""))
+            else:
+                history.append(f"{done_text} -- " + ("the screen changed" if changed else "the screen did NOT change"))
             if unchanged >= NO_CHANGE_LIMIT:
                 return self._end(False, f"{NO_CHANGE_LIMIT} steps in a row changed nothing on screen", steps,
                                  history, notes)
@@ -953,7 +986,9 @@ class Operator:
     def _fail(self, act, result, before, after, done_text):
         """A step that did not work: why (core/recovery.py), kept for the review and the no-repeat rule."""
         d =recovery.diagnose(act, result, before, after)
-        self._failures = (self._failures + [{"key": recovery.action_key(act), "fp": (before or {}).get("fp"),
+        # the screen it failed ON is the one right after it: repeating there is what must not happen (a
+        # status line that changed elsewhere must not make the same miss look new)
+        self._failures = (self._failures + [{"key": recovery.action_key(act), "fp": (after or before or {}).get("fp"),
                                              "what": done_text, "cause": d.cause, "try": d.try_instead}])[-6:]
         log.info(f"Operator recovery: {done_text} failed -- {d.cause}; try: {' | '.join(d.try_instead)[:200]}")
 
@@ -989,7 +1024,11 @@ class Operator:
                     parts.append(f"USER NEGATIVE CONSTRAINT (MANDATORY): '{n}'. Never perform or repeat this forbidden action!")
         last = history[-1] if history else ""
         stuck = bool(last) and any(k in last for k in ("did NOT change", "FAILED", "WARNING", "does not fit"))
-        if self.plan and stuck and self._last_see:
+        if self._recovering and self._failures:
+            parts.append(recovery.review(history, self._failures, self.ledger))
+        # The local review answers the first failure (no model call); the planner is asked only when that
+        # did not work either, or when the failure has no diagnosis of its own.
+        if self.plan and stuck and self._last_see and (self._recovering >= 2 or not self._failures):
             advice = self._think(goal, history, notes)
             if advice:
                 parts.append(f"ADVICE FROM THINKING IT OVER (check it against what you see): {advice}")
@@ -1031,7 +1070,8 @@ class Operator:
                 log.exception("Operator: locating failed")
                 where, label = None, f"could not locate it ({str(e)[:80]})"
             if where is not None:
-                return (int(where[0]), int(where[1])), label
+                f = obs.get("dpi") or 1.0                     # screen pixels -> click pixels
+                return (int(round(where[0] * f)), int(round(where[1] * f))), label
             self._miss = label
             if not act.get("point"):
                 return None, ""
@@ -1047,6 +1087,7 @@ class Operator:
     def _act(self, act, obs):
         kind = act["action"]
         where, label = self._target(act, obs)
+        self._last_where = where                       # for the canvas check: did it change THERE?
         if where is None and self._miss and kind in POINTED:
             return (f"{kind} {_where_named(act)}", {"ok": False, "error": self._miss})
         window = obs.get("window")
@@ -1189,6 +1230,28 @@ class Operator:
 _COLOUR = {"g": "correct", "y": "present", "b": "absent", "x": "absent", "-": "absent", ".": "absent"}
 
 
+def _spot_changed(before, after, where, radius=30, threshold=6.0):
+    """Did the picture change around the click point? None when it cannot be told (no pictures)."""
+    try:
+        import numpy as np
+        a, b = (before or {}).get("image"), (after or {}).get("image")
+        if a is None or b is None or where is None or a.size != b.size:
+            return None
+        dpi = (before or {}).get("dpi") or 1.0
+        ox, oy = (before or {}).get("image_origin") or (0, 0)
+        if tuple((after or {}).get("image_origin") or (0, 0)) != tuple((ox, oy)):
+            return None
+        x, y = int(where[0] / dpi - ox), int(where[1] / dpi - oy)
+        box = (max(0, x - radius), max(0, y - radius), min(a.width, x + radius), min(a.height, y + radius))
+        if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+            return None
+        pa = np.asarray(a.crop(box).convert("L"), dtype=np.float32)
+        pb = np.asarray(b.crop(box).convert("L"), dtype=np.float32)
+        return float(np.abs(pa - pb).mean()) > threshold
+    except Exception:
+        return None
+
+
 def _near(a, b, within=40):
     """Two pointed spots (0-1000) close enough to be the same click."""
     try:
@@ -1241,13 +1304,13 @@ def _looks_secret(text, goal, notes):
 
 
 def _brief(act):
-    bits = [f"{k}={act[k]!r}" for k in ("mark", "cell", "find", "find_image", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
+    bits = [f"{k}={act[k]!r}" for k in ("mark", "square", "cell", "find", "find_image", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
     return " ".join(bits)[:120]
 
 
 def _where_named(act):
     """The target an action names for core/locate.py to find, or "" (a numbered box or a point instead)."""
-    for k in ("find", "find_image", "cell", "control"):
+    for k in ("square", "find", "find_image", "cell", "control"):
         if act.get(k) not in (None, "", [], {}):
             return f"{k} {str(act[k])[:60]!r}"
     return ""
@@ -1338,6 +1401,22 @@ def observe_screen(crop=None):
     except Exception:
         log.exception("Operator: grid not drawn")
         grid = None
+    # A board drawn on a canvas: its squares named a1..h8 from the pixels (core/locate.py), so the model
+    # says "square": "e2" and the click lands in its middle (chess, 2026-12-15: ~9 in 10 point-clicks
+    # landed on empty squares). dpi: click pixels per screen pixel (1.0 in Eva's DPI-aware process).
+    squares, pieces, dpi = None, {}, 1.0
+    try:
+        from core import locate
+        dpi = locate.dpi_factor(img.width, img.height) if not crop else 1.0
+        board = locate.find_board(plain)
+        if board:
+            bx, by, bl = board
+            squares = {n: (int(round(origin[0] + x)), int(round(origin[1] + y)))
+                       for n, (x, y) in locate.board_squares(board).items()}
+            pieces = locate.occupancy(plain, board)
+            shown = locate.draw_board(shown, (bx * scale, by * scale, bl * scale))
+    except Exception:
+        log.exception("Operator: board detection failed")
     marked = draw_marks(shown, marks, origin, scale)
     fp = getattr(vision._tls, "fp", None)
     rect = None
@@ -1350,7 +1429,7 @@ def observe_screen(crop=None):
     return {"b64": vision._encode(marked), "dims": marked.size, "scale": scale, "origin": origin, "marks": marks,
             "title": fg.get("title") or "", "window": int(h) if h else None, "fp": fp, "rect": rect,
             "texts": texts, "grid": grid.as_dict() if grid else None, "image": plain, "image_origin": origin,
-            "all_marks": all_marks}
+            "all_marks": all_marks, "squares": squares, "pieces": pieces, "dpi": dpi}
 
 
 def capture_screen():

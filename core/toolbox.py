@@ -41,9 +41,10 @@ GROUPS = {
     "windows": ("arrange windows: minimise, maximise, move, resize, saved layouts",
                 ("minimize_window", "maximize_window", "restore_window", "move_window", "resize_window",
                  "get_window_rect", "save_layout", "restore_layout", "list_layouts", "restore_foreground")),
-    "screen_detail": ("finer screen control: find things by picture, the control tree, right/double click, drag, "
+    "screen_detail": ("finer screen control: find things by picture, a local screen map with exact coordinates "
+                      "(board squares, a labelled grid, known pictures), the control tree, right/double click, drag, "
                       "mouse, clipboard, selected text",
-                      ("locate_on_screen", "ui_tree", "ui_navigate", "act_on_element", "double_click_coords",
+                      ("screen_map", "remember_screen_image", "locate_on_screen", "ui_tree", "ui_navigate", "act_on_element", "double_click_coords",
                        "right_click_coords", "drag_and_drop", "move_mouse", "screenshot", "get_selected_text",
                        "get_clipboard", "set_clipboard", "get_screen_size", "recover_input", "get_idle_seconds")),
     "web_pages": ("the person's own browser tabs and pages, page navigation, extracting data, feeds, YouTube "
