@@ -22,8 +22,11 @@ from dataclasses import dataclass
 _HARD_WORDS = re.compile(
     r"\b(then|after that|afterwards|compare|cheapest|best|each|every|all of|until|unless|if it|whichever|"
     r"summari[sz]e|decide|choose|figure out|work out|which one|and also|as well as|both)\b", re.I)
-_TROUBLE = ("did NOT change", "FAILED", "WARNING", "does not fit", "no longer on screen", "not confirmed",
-            "could not", "declined")
+# "not confirmed" is not trouble: the window DID change, and the next round reads what it changed to
+# (desktop scenario 2026-12-15: Ctrl+S opened "Save as", the expect said "Save As dialog", and every such
+# step went to the strong model as a failure).
+_TROUBLE = ("did NOT change", "FAILED", "WARNING", "does not fit", "no longer on screen", "could not",
+            "declined", "not repeating")
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,7 @@ def last_step_troubled(history) -> bool:
 
 
 def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pending=False, text_misses=0,
-           min_marks=6, max_text_misses=2, first_round=False, router_on=True) -> Route:
+           min_marks=6, max_text_misses=3, first_round=False, router_on=True, recovering=0) -> Route:
     """The route for the next model call.
 
     text_obs       the text view of the screen now (None when it could not be read)
@@ -72,6 +75,10 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     text_misses    text rounds in a row that did not move the job on
     first_round    no action taken yet in this job
     router_on      False = always the strong model (one model does all, as before)
+    recovering     failed rounds in a row (core/recovery.py): the FIRST recovery stays on the fast model
+                   with the diagnosis in its prompt; only a second failure goes to the strong one. The
+                   screenshot is the last resort: max_text_misses rounds (fast, then strong recovery) that
+                   did not move the job on, or a tree that is empty or unusable.
     """
     if zoom_pending:
         return Route("vision", "strong", "a closer look was asked for")
@@ -88,7 +95,9 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     if notes_changed:
         return Route("text", "strong", "the person just said something")
     if last_step_troubled(history):
-        return Route("text", "strong", "the last step did not work")
+        if recovering <= 1:
+            return Route("text", "fast", "recovering: a different approach from the diagnosis")
+        return Route("text", "strong", f"recovery did not work {recovering} times")
     if first_round and goal_is_hard(goal):
         return Route("text", "strong", "planning a job with several parts")
     return Route("text", "fast", "a simple next step")

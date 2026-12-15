@@ -132,9 +132,13 @@ def test_router_sends_simple_steps_to_the_fast_model_as_text():
     ({"text_obs": screen("Game", FORM[:3])}, "vision", "strong"),            # too few controls
     ({"game": True}, "vision", "strong"),
     ({"zoom_pending": True}, "vision", "strong"),
-    ({"text_misses": 2}, "vision", "strong"),
+    ({"text_misses": 3}, "vision", "strong"),                                 # recovery failed on both tiers
+    ({"text_misses": 2}, "text", "fast"),                                     # a usable tree: no screenshot yet
     ({"notes_changed": True}, "text", "strong"),
-    ({"history": ["click [3] -- the window's controls did NOT change"]}, "text", "strong"),
+    ({"history": ["click [3] -- the window's controls did NOT change"]}, "text", "fast"),   # first recovery
+    ({"history": ["click [3] -- the window's controls did NOT change"], "recovering": 1}, "text", "fast"),
+    ({"history": ["click [3] -- the window's controls did NOT change"], "recovering": 2}, "text", "strong"),
+    ({"history": ["click [3] -- the window changed, but 'Save As' is not listed -- not confirmed"]}, "text", "fast"),
     ({"goal": "find the cheapest flight to Delhi and then compare it with the train", "first_round": True},
      "text", "strong"),
     ({"router_on": False}, "text", "strong"),
@@ -200,16 +204,94 @@ def test_a_planned_list_stops_when_a_step_changes_nothing():
     out = o.run("submit the form")
     assert not out["ok"]
     assert [t for t, _ in pc.calls] == ["click_coords"]           # the second click was never made
-    assert model.asked[1][0] == "strong"                          # recovery goes to the strong model
+    tier, prompt_text = model.asked[1]
+    assert tier == "fast"                                         # the first recovery stays fast...
+    assert "RECOVERY" in prompt_text and "did not react" in prompt_text   # ...with the diagnosis in hand
 
 
 def test_text_that_does_not_move_the_job_on_falls_back_to_the_eyes():
+    """Fast recovery, then strong recovery, and only then the screenshot."""
     pc = FakePC([screen("Form", FORM)])
-    model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "click", "mark": 4}]}])
+    model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "click", "mark": 4}]},
+                       {"actions": [{"action": "click", "mark": 5}]}])
     o = make(pc, model, vision=[json.dumps({"action": "stuck", "say": "seen: nothing to do"})])
     out = o.run("submit the form")
+    assert [t for t, _ in model.asked] == ["fast", "fast", "strong"]
     assert len(o._vision_calls) == 1 and out["error"] == "seen: nothing to do"
     assert o.routes[-1].mode == "vision"
+
+
+# ---- recovery (core/recovery.py) ---------------------------------------------------------------------
+def test_a_failed_action_is_not_repeated_on_the_same_screen():
+    pc = FakePC([screen("Form", FORM)])
+    model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "click", "mark": 3}]},
+                       {"actions": [{"action": "stuck", "say": "out of ideas"}]}])
+    out = make(pc, model).run("submit the form")
+    assert [t for t, _ in pc.calls] == ["click_coords"]           # the repeat was refused, not pressed
+    assert any("not repeating" in s for s in out["steps"])
+
+
+def test_no_review_after_a_step_that_worked():
+    def land(pc, tool, args):
+        pc.i = 1
+    pc = FakePC([screen("Form", FORM), screen("Form", FORM, texts=["next page"])], land)
+    model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "done", "say": "ok"}]}])
+    make(pc, model).run("submit the form")
+    assert model.asked[1][0] == "fast" and "RECOVERY" not in model.asked[1][1]
+
+
+def test_the_element_tree_overrules_a_tool_that_says_typing_failed():
+    """Calculator, 2026-12-15: the keys arrived, the tool said they had not; the tree showed they had."""
+    after = screen("Calculator", FORM, texts=["Expression is 1234 x"])
+    pc = FakePC([screen("Calculator", FORM), after])
+
+    def dispatch(tool, args):
+        pc.calls.append((tool, dict(args)))
+        if tool == "type_text":
+            pc.i = 1
+            return {"ok": False, "error": "the text did NOT reach the target window"}
+        return {"ok": True}
+    pc.dispatch = dispatch
+    model = FakeModel([{"actions": [{"action": "type", "text": "1234*56"}]}, {"actions": [{"action": "done", "say": "ok"}]}])
+    o = make(pc, model)
+    out = o.run("work out 1234 times 56")
+    assert out["ok"] and not o._failures
+    assert model.asked[1][0] == "fast" and "RECOVERY" not in model.asked[1][1]
+
+
+def test_a_dialog_the_job_opened_is_worked_in_not_pushed_back():
+    """Notepad, 2026-12-15: Ctrl+S opened Save As, and the next action focused Notepad over it."""
+    dialog = screen("Save as", FORM, window=200)
+
+    def land(pc, tool, args):
+        if tool == "click_coords" and pc.i == 0:
+            pc.i = 1                                   # the click into Notepad lands (and pins Notepad)
+        if tool == "send_hotkey" and args.get("keys") == "ctrl+s":
+            pc.i = 2
+    pc = FakePC([screen("Notepad", FORM, window=100), screen("Notepad", FORM, texts=["hi"], window=100), dialog],
+                land)
+    model = FakeModel([{"actions": [{"action": "click", "mark": 4},
+                                    {"action": "key", "keys": "ctrl+s", "expect": "Save As dialog"}]},
+                       {"actions": [{"action": "type", "mark": 1, "text": "test.txt", "enter": True}]},
+                       {"actions": [{"action": "done", "say": "saved"}]}])
+    make(pc, model).run("save it as test.txt")
+    assert not [a for t, a in pc.calls if t == "focus_window" and a.get("window_handle") == 100]
+    assert ("type_text", {"text": "test.txt", "window_handle": 200}) in pc.calls
+
+
+def test_diagnose_names_the_cause_and_a_different_approach():
+    from core import recovery
+    form = screen("Save as", [mark(1, "combo box", "File name:", 700, 550), mark(2, "button", "Save", 950, 650)])
+    d = recovery.diagnose({"action": "type", "mark": 1, "text": "x.txt"},
+                          {"ok": False, "error": "the text did NOT reach the target window"}, form, form)
+    assert "focus" in d.cause and any("click [1]" in t for t in d.try_instead)
+    lst = screen("Files", [mark(1, "list item", "report.pdf", 100, 100)])
+    d = recovery.diagnose({"action": "click", "mark": 1}, {"ok": True}, lst, lst)
+    assert "did not react" in d.cause and any(t.startswith("double_click") for t in d.try_instead)
+    other = screen("Error", FORM, window=300)
+    assert "another window" in recovery.diagnose({"action": "click", "mark": 3}, {"ok": True}, lst, other).cause
+    r = recovery.review(["click [3] -- confirmed: 'Next'"], [{"what": "click [4]", "cause": "c", "try": ["t1"]}])
+    assert "Worked so far: click [3]" in r and "FAILED: click [4]" in r and "t1" in r
 
 
 def test_a_window_with_no_structure_goes_straight_to_the_eyes():

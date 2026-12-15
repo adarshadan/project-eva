@@ -30,6 +30,7 @@ import re
 import os
 import time
 
+from core import recovery
 from logger import get_logger
 
 log = get_logger(__name__)
@@ -534,6 +535,8 @@ class Operator:
         self._zoom_shown = False
         self.calls = {"text_fast": 0, "text_strong": 0, "vision": 0}
         self.routes = []
+        self._failures = []                    # this problem's failed actions: what, cause, screen (recovery)
+        self._recovering = 0                   # failed rounds in a row; 0 = no review, no recovery block
 
     def run(self, goal):
         goal = " ".join(str(goal or "").split())
@@ -737,7 +740,7 @@ class Operator:
         route = router.choose(goal, tobs, history, notes_changed=len(notes) > notes_seen,
                               game=self._in_game(goal, tobs), zoom_pending=self._zoom_shown,
                               text_misses=self._text_misses, min_marks=self.min_marks,
-                              first_round=not steps, router_on=self.router_on)
+                              first_round=not steps, router_on=self.router_on, recovering=self._recovering)
         self.routes.append(route)
         log.info(f"Operator route: {route.mode}/{route.tier} ({route.why})")
         return route, tobs
@@ -773,6 +776,8 @@ class Operator:
             nl = n.lower()
             if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
                 extra.append(f"THE PERSON FORBIDS (mandatory): '{n}'.")
+        if self._recovering and self._failures:   # the self-review: only after a failure, never after success
+            extra.append(recovery.review(history, self._failures, self.ledger))
         text = text_prompt(goal, history, tobs, notes, self.ledger, "\n".join(extra), self.batch_max)
         env, acts, failed = self._ask_text(text, route.tier)
         if failed:
@@ -796,7 +801,7 @@ class Operator:
             return self._end(False, first.get("say") or "I could not get further", steps, history, notes)
         if kind == "look":
             history.append("asked to see the screen as a picture")
-            self._text_misses = max(self._text_misses, 2)      # the next step looks with the eyes
+            self._zoom_shown = True                            # the next step looks with the eyes, once
             return None
         if kind == "ask_person":
             q = first.get("say") or "I need you for the next step."
@@ -805,7 +810,7 @@ class Operator:
                 return self._end(False, f"waiting for you: {q}", steps, history, notes, needs_person=q)
             history.append(f"asked the person: {q!r} -- they said: {answer!r}")
             return None
-        planned, now, progress = tobs, tobs, False
+        planned, now, progress, failed = tobs, tobs, False, False
         for i, act in enumerate(acts):
             if self.should_stop():
                 return self._end(False, "stopped: the person said stop", steps, history, notes, stopped=True)
@@ -832,6 +837,14 @@ class Operator:
                 self.pinned = None
             key = (kind, _mark_number(act.get("mark")), str(act.get("text") or act.get("keys") or act.get("url")
                                                             or act.get("app") or ""), _where_named(act))
+            known = next((f for f in self._failures if f["key"] == recovery.action_key(act)
+                          and f["fp"] == now.get("fp")), None)
+            if known:
+                # real recovery: the same action on the same unchanged screen fails the same way
+                history.append(f"not repeating {kind} {_brief(act)}: it already FAILED on this same screen "
+                               f"({known['cause']}) -- choose a different approach")
+                failed = True
+                break
             self._rep["n"] = self._rep["n"] + 1 if key == self._rep["key"] else 1
             self._rep["key"] = key
             if self._rep["n"] > SAME_ACTION_LIMIT and kind not in ("key", "wait"):
@@ -842,8 +855,11 @@ class Operator:
             if result.get("denied"):
                 history.append(f"{done_text} -- the person declined it")
                 return self._end(False, f"you declined: {done_text}", steps, history, notes)
-            if result.get("error") and not result.get("ok"):
+            tool_failed = bool(result.get("error") and not result.get("ok"))
+            if tool_failed and (result.get("outside") or kind in ("open_url", "open_app")):
+                self._fail(act, result, now, None, done_text)
                 history.append(f"{done_text} -- FAILED: {str(result.get('error'))[:120]}")
+                failed = True
                 break
             if kind in ("open_url", "open_app"):
                 self.pinned = None
@@ -851,8 +867,26 @@ class Operator:
                 self.pinned = self.pinned or now.get("window")
             self.sleep(self.settle_text)
             after = self._read_text()
-            verdict, said = local_check(act, now, after)
-            history.append(f"{done_text} -- {said}")
+            if tool_failed:
+                # The element tree is the check, not the tool's own guess (desktop scenario 2026-12-15:
+                # "1234*56" reached Calculator, the typing tool said it had not, and the step was failed).
+                if after is not None and (after.get("fp") != now.get("fp") or after.get("window") != now.get("window")):
+                    history.append(f"{done_text} -- the tool could not confirm it ({str(result.get('error'))[:60]}), "
+                                   "but the window changed: check the list")
+                    verdict = "changed"
+                else:
+                    self._fail(act, result, now, after, done_text)
+                    history.append(f"{done_text} -- FAILED: {str(result.get('error'))[:120]}")
+                    failed = True
+                    break
+            else:
+                verdict, said = local_check(act, now, after)
+                history.append(f"{done_text} -- {said}")
+            if after is not None and after.get("window") and after.get("window") != now.get("window") \
+                    and kind not in ("open_url", "open_app"):
+                # a window this job's own action opened (a Save As dialog) is where the job goes on: without
+                # this, the next action pulled the main window back over the dialog and typed into it
+                self.pinned = after.get("window")
             halted = self._halt(after, steps, history, notes)
             if halted:
                 return halted
@@ -865,6 +899,8 @@ class Operator:
             if after is None:
                 break
             if verdict == "unchanged":
+                self._fail(act, result, now, after, done_text)
+                failed = True
                 break                                   # the plan assumed this worked: look again first
             if verdict == "changed" and act.get("expect") and i < len(acts) - 1:
                 break                                   # somewhere other than expected: plan again from here
@@ -873,7 +909,18 @@ class Operator:
                 break                                   # another window came up: plan for it
             now = after
         self._text_misses = 0 if progress else self._text_misses + 1
+        if failed:
+            self._recovering = (0 if progress else self._recovering) + 1
+        else:
+            self._recovering, self._failures = 0, []   # it worked: no review, nothing to avoid
         return None
+
+    def _fail(self, act, result, before, after, done_text):
+        """A step that did not work: why (core/recovery.py), kept for the review and the no-repeat rule."""
+        d =recovery.diagnose(act, result, before, after)
+        self._failures = (self._failures + [{"key": recovery.action_key(act), "fp": (before or {}).get("fp"),
+                                             "what": done_text, "cause": d.cause, "try": d.try_instead}])[-6:]
+        log.info(f"Operator recovery: {done_text} failed -- {d.cause}; try: {' | '.join(d.try_instead)[:200]}")
 
     # ---- notes kept across steps; thinking harder when a step did not work -------------------------
     def _keep(self, act):
