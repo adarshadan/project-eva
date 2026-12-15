@@ -195,7 +195,8 @@ class Agent:
         return {"observe_text": op.observe_text, "decide_text": op.decide_with_brain,
                 "batch_max": int(getattr(config, "OPERATOR_BATCH_MAX", op.BATCH_MAX) or op.BATCH_MAX),
                 "router_on": bool(getattr(config, "OPERATOR_ROUTER", True)),
-                "min_marks": int(getattr(config, "OPERATOR_TEXT_MIN_CONTROLS", 6) or 6)}
+                "min_marks": int(getattr(config, "OPERATOR_TEXT_MIN_CONTROLS", 6) or 6),
+                "halt_when": op.payment_page if getattr(config, "OPERATOR_HALT_AT_PAYMENT", False) else None}
 
     _operator_observe = staticmethod(lambda: __import__("core.operator", fromlist=["x"]).observe_screen())
     _operator_decide = staticmethod(lambda p, obs: __import__("core.operator", fromlist=["x"]).decide_with_vision(p, obs))

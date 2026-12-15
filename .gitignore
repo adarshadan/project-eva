@@ -15,6 +15,8 @@ walk_bench.txt
 tools/walk_bench.txt
 _backup*/
 eva-scorecard.txt
+eva-scenarios.txt
+eva-scenarios.json
 *.before-split
 tools/*.txt
 .claude/

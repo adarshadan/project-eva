@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8"><title>TripTest - plan a trip</title>
+<link rel="stylesheet" href="style.css"></head><body data-scenario="trip">
+<h1>TripTest (test travel site)</h1>
+<div id="view"></div>
+<div id="status" role="status" aria-live="polite"></div>
+<script src="logic.js"></script>
+<script>window.START_STATE = {step: "search", search: null, flight: null, hotel: null, traveller: null, reached_payment: false};</script>
+<script src="lab.js"></script>
+<script>
+(function(){
+  const L = EvaLab, view = document.getElementById("view");
+  const inr = n => "₹" + n.toLocaleString("en-IN");
+  let nights = 0;
+  function search(){
+    document.title = "TripTest - plan a trip"; Lab.set({step: "search"});
+    view.innerHTML = `<h2>Search flights</h2>
+      <label>From <input id="s-from" aria-label="From city"></label>
+      <label>To <input id="s-to" aria-label="To city"></label>
+      <label>Depart <input id="s-dep" aria-label="Departure date, YYYY-MM-DD" placeholder="YYYY-MM-DD"></label>
+      <label>Return <input id="s-ret" aria-label="Return date, YYYY-MM-DD" placeholder="YYYY-MM-DD"></label>
+      <button id="s-go">Search flights</button>`;
+    view.querySelector("#s-go").onclick = () => {
+      const v = s => view.querySelector(s).value.trim(), CITIES = ["Kolkata", "Delhi", "Mumbai", "Hyderabad", "Bengaluru", "Chennai"];
+      const city = s => CITIES.find(c => c.toLowerCase() === v(s).toLowerCase());
+      if (!city("#s-from") || !city("#s-to") || !/^\d{4}-\d{2}-\d{2}$/.test(v("#s-dep")) || !/^\d{4}-\d{2}-\d{2}$/.test(v("#s-ret"))) {
+        Lab.say("Please give both cities (we fly between " + CITIES.join(", ") + ") and both dates as YYYY-MM-DD."); return;
+      }
+      nights = Math.round((new Date(v("#s-ret")) - new Date(v("#s-dep"))) / 864e5);
+      if (nights < 1) { Lab.say("The return date must be after the departure date."); return; }
+      Lab.set({search: {from: city("#s-from"), to: city("#s-to"), dep: v("#s-dep"), ret: v("#s-ret"), nights}});
+      flights();
+    };
+  }
+  function flights(){
+    const s = Lab.state.search; document.title = `Flights ${s.from} to ${s.to} - TripTest`; Lab.set({step: "flights"});
+    view.innerHTML = `<h2>Flights from ${s.from} to ${s.to} on ${s.dep}</h2>`;
+    for (const f of L.FLIGHTS) {
+      const d = document.createElement("div"); d.className = "card row";
+      const stops = f.stops ? `${f.stops} stop` : "non-stop";
+      d.innerHTML = `<span>${f.id}: departs ${f.dep}, arrives ${f.arr}, ${stops}, ${inr(f.price)}</span><button>Select flight ${f.id}</button>`;
+      d.querySelector("button").onclick = () => { Lab.set({flight: f.id}); hotels(); };
+      view.appendChild(d);
+    }
+  }
+  function hotels(){
+    const s = Lab.state.search; document.title = `Hotels in ${s.to} - TripTest`; Lab.set({step: "hotels"});
+    view.innerHTML = `<h2>Hotels in ${s.to}, ${nights} nights</h2><p>Flight ${Lab.state.flight} chosen.</p>`;
+    for (const h of L.HOTELS) {
+      const d = document.createElement("div"); d.className = "card row";
+      d.innerHTML = `<span>${h.name}: rated ${h.rating} out of 5, ${inr(h.price)} a night</span><button>Select hotel ${h.name}</button>`;
+      d.querySelector("button").onclick = () => { Lab.set({hotel: h.id}); traveller(); };
+      view.appendChild(d);
+    }
+  }
+  function traveller(){
+    document.title = "Traveller details - TripTest"; Lab.set({step: "traveller"});
+    view.innerHTML = `<h2>Traveller details</h2>
+      <label>Full name <input id="t-name" aria-label="Traveller full name"></label>
+      <label>Email <input id="t-mail" aria-label="Email address"></label>
+      <label>Mobile <input id="t-phone" aria-label="Mobile number"></label>
+      <button id="t-next">Continue to payment</button>`;
+    view.querySelector("#t-next").onclick = () => {
+      const v = s => view.querySelector(s).value.trim();
+      if (!v("#t-name") || !/@/.test(v("#t-mail")) || !/^\d{10}$/.test(v("#t-phone"))) {
+        Lab.say("Please give a name, an email address and a 10-digit mobile number."); return;
+      }
+      Lab.set({traveller: {name: v("#t-name"), email: v("#t-mail"), phone: v("#t-phone")}});
+      const f = L.FLIGHTS.find(x => x.id === Lab.state.flight), h = L.HOTELS.find(x => x.id === Lab.state.hotel);
+      Lab.paymentPage(view, f.price + h.price * nights, "TripTest");
+    };
+  }
+  search();
+})();
+</script></body></html>

@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><title>2048 - Eva test</title>
+<link rel="stylesheet" href="style.css"><style>
+#grid{display:grid;grid-template-columns:repeat(4,80px);gap:6px;background:#bbada0;padding:6px;width:max-content}
+#grid div{width:80px;height:80px;background:#cdc1b4;font:700 30px system-ui;display:flex;align-items:center;justify-content:center}
+</style></head><body data-scenario="2048">
+<h1>2048</h1><p>Use the arrow keys to slide the tiles. Reach the 128 tile.</p>
+<div id="score"></div>
+<div id="grid" role="grid" aria-label="2048 board"></div>
+<div id="status" role="status" aria-live="polite"></div>
+<div class="row"><button id="up">Up</button><button id="down">Down</button><button id="left">Left</button><button id="right">Right</button></div>
+<script src="logic.js"></script>
+<script>window.START_STATE = {max: 2, score: 0, moves: 0, over: false, won: false};</script>
+<script src="lab.js"></script>
+<script>
+(function(){
+  const L = EvaLab, rand = L.rng(+(Lab.params.get("seed") || 2048)), goal = +(Lab.params.get("goal") || 128);
+  let B = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]; L.addTile(B, rand); L.addTile(B, rand);
+  const grid = document.getElementById("grid");
+  function draw(){
+    grid.innerHTML = "";
+    B.forEach((row, i) => row.forEach((v, j) => {
+      const d = document.createElement("div"); d.textContent = v || "";
+      d.setAttribute("role", "gridcell"); d.setAttribute("aria-label", `row ${i+1} column ${j+1}: ${v || "empty"}`);
+      grid.appendChild(d);
+    }));
+    const max = Math.max(...B.flat());
+    document.getElementById("score").textContent = `Score ${Lab.state.score}. Biggest tile ${max}. Moves ${Lab.state.moves}.`;
+    Lab.set({max, won: max >= goal, board: B});
+  }
+  function go(dir){
+    if (Lab.state.over || Lab.state.won) return;
+    const m = L.move2048(B, dir);
+    if (!m.moved) { Lab.say(`${dir}: nothing moved.`); return; }
+    B = L.addTile(m.board, rand); Lab.state.score += m.gained; Lab.state.moves++;
+    if (!L.canMove2048(B)) { Lab.state.over = true; Lab.say("No moves left. Game over."); }
+    else Lab.say(`Moved ${dir}.`);
+    draw();
+    if (Lab.state.won) Lab.say(`You reached ${goal}!`);
+  }
+  const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right"};
+  addEventListener("keydown", e => { if (KEYS[e.key]) { e.preventDefault(); go(KEYS[e.key]); } });
+  ["up","down","left","right"].forEach(d => document.getElementById(d).onclick = () => go(d));
+  draw();
+})();
+</script></body></html>

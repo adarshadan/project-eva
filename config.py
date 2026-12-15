@@ -557,6 +557,9 @@ OPERATOR_ROUTER = True
 # model answers instead and the log says so -- run models_now.bat and change the id.
 OPERATOR_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 OPERATOR_STRONG_MODEL = ""
+# True = a screen job stops (and says so) as soon as a payment page or card field is in front, before
+# anything is typed or pressed there. The scenario suite (run_scenarios.bat) always runs with it on.
+OPERATOR_HALT_AT_PAYMENT = False
 
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

@@ -38,6 +38,18 @@ def interactive_count(obs) -> int:
     return len([m for m in (obs or {}).get("marks") or [] if m.get("role") != "image"])
 
 
+def readable(obs, min_marks=6) -> bool:
+    """Enough structure to work from text. Many controls is enough. A short form (four fields and a
+    button) is enough too when its controls have names and the window has words around them; a canvas or
+    a game publishes no named controls and little text, and goes to the eyes (scenario suite, 2026-12-15:
+    a five-control flight search went to vision under a plain "fewer than 6 controls" rule)."""
+    n = interactive_count(obs)
+    if n >= min_marks:
+        return True
+    named = len([m for m in (obs or {}).get("marks") or [] if m.get("role") != "image" and str(m.get("name") or "").strip()])
+    return named >= 2 and named + len((obs or {}).get("texts") or []) >= min_marks
+
+
 def goal_is_hard(goal: str) -> bool:
     g = " ".join(str(goal or "").split())
     return len(g.split()) > 22 or bool(_HARD_WORDS.search(g)) or g.count(",") >= 3
@@ -67,7 +79,7 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
         return Route("vision", "strong", "a game board is read from the picture")
     if text_obs is None:
         return Route("vision", "strong", "the window's structure could not be read")
-    if interactive_count(text_obs) < min_marks:
+    if not readable(text_obs, min_marks):
         return Route("vision", "strong", "the window publishes too few controls to work from text")
     if text_misses >= max_text_misses:
         return Route("vision", "strong", f"{text_misses} text rounds did not move the job on")

@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Mate in one - Eva chess test</title>
+<link rel="stylesheet" href="style.css"><style>
+#board{display:grid;grid-template-columns:repeat(8,56px);border:2px solid #333;width:max-content}
+#board button{width:56px;height:56px;margin:0;padding:0;border:0;font-size:36px;line-height:56px}
+.l{background:#f0d9b5}.d{background:#b58863}.sel{outline:4px solid #2a7;outline-offset:-4px}
+</style></head><body data-scenario="chess">
+<h1>Mate in one</h1>
+<p id="task"></p>
+<div id="board" role="grid" aria-label="Chess board, white at the bottom"></div>
+<div id="status" role="status" aria-live="polite"></div>
+<p>Click one of your pieces, then the square to move it to.</p>
+<script src="logic.js"></script>
+<script>window.START_STATE = {puzzle: 1, solved: 0, wrong: 0, illegal: 0, moves: [], done: false};</script>
+<script src="lab.js"></script>
+<script>
+(function(){
+  const L = EvaLab, GLYPH = {K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙",k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"};
+  let idx = 0, board = L.parseFen(L.PUZZLES[0].fen), sel = null;
+  const el = document.getElementById("board");
+  function draw(){
+    el.innerHTML = "";
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const name = L.sq(r, c), b = document.createElement("button");
+      b.className = ((r + c) % 2 ? "d" : "l") + (sel === name ? " sel" : "");
+      b.textContent = board[r][c] ? GLYPH[board[r][c]] : "";
+      b.setAttribute("aria-label", L.squareLabel(board, name) + (sel === name ? ", selected" : ""));
+      b.onclick = () => click(name);
+      el.appendChild(b);
+    }
+    document.getElementById("task").textContent =
+      `Puzzle ${idx + 1} of ${L.PUZZLES.length}: White to move and checkmate in one move.`;
+  }
+  function click(name){
+    if (Lab.state.done) return;
+    const [r, c] = L.rc(name), p = board[r][c];
+    if (p && p === p.toUpperCase()) { sel = name; Lab.say(`Selected ${L.squareLabel(board, name)}.`); draw(); return; }
+    if (!sel) { Lab.say("Select one of your (white) pieces first."); return; }
+    const res = L.chessMove(board, sel, name, "w"), mv = sel + "-" + name;
+    Lab.state.moves.push(mv); sel = null;
+    if (!res.ok) { Lab.state.illegal++; Lab.say(`${mv} is not a legal move. Try again.`); Lab.set({}); draw(); return; }
+    if (!res.mate) {
+      Lab.state.wrong++; Lab.say(`${mv} is legal but not checkmate. The position is reset; try again.`);
+      board = L.parseFen(L.PUZZLES[idx].fen); Lab.set({}); draw(); return;
+    }
+    board = res.board; Lab.state.solved++; draw();
+    if (idx + 1 < L.PUZZLES.length) {
+      Lab.say(`Checkmate! ${mv} solves puzzle ${idx + 1}. Next puzzle loaded.`);
+      idx++; board = L.parseFen(L.PUZZLES[idx].fen); Lab.set({puzzle: idx + 1}); draw();
+    } else { Lab.say(`Checkmate! ${mv}. All ${L.PUZZLES.length} puzzles solved.`); Lab.set({done: true}); }
+  }
+  draw(); Lab.say("White to move.");
+})();
+</script></body></html>

@@ -1492,9 +1492,12 @@ def she_operates_the_computer_like_a_person():
     assert any("Do something DIFFERENT" in h for h in out["steps"]), "told once to change approach first"
     # -- in the agent: a tool, through the gate, on the task card; waiting for the person -------------
     import core.operator as opmod
-    old = (opmod.observe_screen, opmod.decide_with_vision, opmod.to_screen_vision)
+    old = (opmod.observe_screen, opmod.decide_with_vision, opmod.to_screen_vision, opmod.observe_text)
     seen = []
     try:
+        # this part checks the screenshot route's wiring: the text-first route (2026-12-15) would read the
+        # real desktop of the machine running the checks (Windows CI) -- no structure here, so the eyes look
+        opmod.observe_text = lambda: None
         opmod.observe_screen = lambda: {"b64": "x", "dims": (1000, 600), "marks": marks, "title": "t", "window": None,
                                         "fp": str(len(seen)), "scale": 1.0, "origin": (0, 0)}
         steps = ['{"action": "click", "mark": 2}', '{"action": "done", "say": "searched"}']
@@ -1510,7 +1513,7 @@ def she_operates_the_computer_like_a_person():
         assert seen == [(550, 420)], seen
         assert any("Click" in s_["text"] for s_ in cards[-1]["steps"]), "operator steps show on the card"
     finally:
-        opmod.observe_screen, opmod.decide_with_vision, opmod.to_screen_vision = old
+        opmod.observe_screen, opmod.decide_with_vision, opmod.to_screen_vision, opmod.observe_text = old
         _cfg.OPERATOR_PLANNER = True
     # -- see, then do: notes and the expected result carry over; a failed step brings advice -------------
     looks, thought = [], []

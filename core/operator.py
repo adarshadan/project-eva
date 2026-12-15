@@ -461,7 +461,8 @@ def local_check(act, before, after):
 class Operator:
     def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None,
                  to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None, observe_text=None,
-                 decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35):
+                 decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35,
+                 halt_when=None):
         """dispatch(tool, args) -> result     the agent's pipeline (gate, trace, card)
         observe() -> {"b64", "dims", "marks", "title", "fp", "window"}
         decide(prompt_text, obs) -> raw model text
@@ -471,7 +472,9 @@ class Operator:
         to_screen(point, obs) -> (x, y) screen pixels for a 0-1000 point
         observe_text() -> {"marks", "texts", "title", "window", "rect", "fp"} or None: the screen as text,
                           no picture. With decide_text, steps go text-first (core/router.py chooses).
-        decide_text(prompt_text, tier) -> raw model text; tier "fast" or "strong" (core/brain.py)"""
+        decide_text(prompt_text, tier) -> raw model text; tier "fast" or "strong" (core/brain.py)
+        halt_when(obs) -> a reason to stop here, or None: checked on every look before anything is done
+                          (the scenario suite stops at a payment page with it: payment_page)"""
         self.dispatch, self.observe, self.decide = dispatch, observe, decide
         self.wait_person = wait_person or (lambda q: None)
         self.should_stop = should_stop or (lambda: False)
@@ -487,6 +490,7 @@ class Operator:
         self._board = []
         self._seen_board = []                  # a word game board as the eyes read its colours
         self.observe_text, self.decide_text = observe_text, decide_text
+        self.halt_when = halt_when
         self.batch_max = max(1, min(int(batch_max or BATCH_MAX), 8))
         self.router_on, self.min_marks, self.settle_text = router_on, min_marks, settle_text
         self._text_misses = 0                  # text rounds in a row that did not move the job on
@@ -509,6 +513,9 @@ class Operator:
             if text_first:
                 route, tobs = self._route(goal, history, notes, notes_seen, steps)
                 notes_seen = len(notes)
+                halted = self._halt(tobs, steps, history, notes)
+                if halted:
+                    return halted
                 if route.mode == "text":
                     ended = self._text_round(goal, tobs, route, history, notes, steps)
                     if ended is not None:
@@ -518,6 +525,9 @@ class Operator:
                 if obs is None:
                     obs = self._look_again(settle=False)
                 self._zoom_shown = False
+            halted = self._halt(obs, steps, history, notes)
+            if halted:
+                return halted
             if not obs or not obs.get("b64"):
                 return self._end(False, "I could not see the screen (desktop screen capture unavailable; use browser tools, window text APIs, or web tools)", steps, history, notes)
             text = prompt(goal, history, obs, notes, self.ledger, self._extra(history, obs, goal, notes))
@@ -648,6 +658,19 @@ class Operator:
         return self._end(False, f"not finished after {self.max_steps} steps", steps, history, notes)
 
     # ---- text first: the screen as a control list, several actions per model call (2026-12-15) --------
+    def _halt(self, obs, steps, history, notes):
+        if not self.halt_when or not obs:
+            return None
+        try:
+            why = self.halt_when(obs)
+        except Exception:
+            log.exception("Operator: halt check failed -- stopping to be safe")
+            why = "the safety check could not run"
+        if not why:
+            return None
+        log.info(f"Operator halted: {why}")
+        return self._end(True, f"stopped here as asked: {why}", steps, history, notes, halted=why)
+
     def _read_text(self):
         try:
             return self.observe_text()
@@ -792,8 +815,15 @@ class Operator:
             after = self._read_text()
             verdict, said = local_check(act, now, after)
             history.append(f"{done_text} -- {said}")
+            halted = self._halt(after, steps, history, notes)
+            if halted:
+                return halted
             if verdict in ("confirmed", "changed") or (verdict == "unknown" and kind == "type"):
                 progress = True
+            if verdict in ("confirmed", "changed"):
+                # the limit is on the same action DOING NOTHING: six presses of "Add Bananas" that each add
+                # one are six good steps (scenario suite, grocery cart), not a loop
+                self._rep["n"] = 0
             if after is None:
                 break
             if verdict == "unchanged":
@@ -1161,6 +1191,21 @@ def observe_screen(crop=None):
     return {"b64": vision._encode(marked), "dims": marked.size, "scale": scale, "origin": origin, "marks": marks,
             "title": fg.get("title") or "", "window": int(h) if h else None, "fp": fp, "rect": rect,
             "texts": texts}
+
+
+def payment_page(obs):
+    """A payment page is in front: its title says payment, or it lists a card, CVV, expiry or UPI field. Used
+    to stop BEFORE any card detail is typed or any payment pressed (tools/run_scenarios.py always passes it).
+    A page titled only "Checkout" (a delivery address, a cart) is not one: "go up to the payment page" must
+    be able to get there; a checkout page that already shows card fields is caught by its fields."""
+    import finance_guard
+    title = str(obs.get("title") or "")
+    if re.search(r"\b(payment|pay now|secure pay|billing)\b", title, re.I):
+        return f"a payment page is in front ('{title[:60]}')"
+    for m in obs.get("marks") or []:
+        if m.get("role") in ("field", "combo box") and finance_guard.payment_field_reason(str(m.get("name") or "")):
+            return f"a payment field is on screen ('{str(m.get('name'))[:40]}')"
+    return None
 
 
 def observe_text():

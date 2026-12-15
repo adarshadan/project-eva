@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8"><title>FreshCart groceries - Eva test</title>
+<link rel="stylesheet" href="style.css"></head><body data-scenario="grocery">
+<h1>FreshCart (test shop)</h1>
+<div class="row"><button id="nav-shop">Shop</button><button id="nav-cart">Cart (0)</button></div>
+<div id="view"></div>
+<div id="status" role="status" aria-live="polite"></div>
+<script src="logic.js"></script>
+<script>window.START_STATE = {step: "shop", cart: {}, reached_payment: false, address: null, slot: null};</script>
+<script src="lab.js"></script>
+<script>
+(function(){
+  const L = EvaLab, view = document.getElementById("view"), cart = Lab.state.cart;
+  const name = id => L.PRODUCTS.find(p => p.id === id).name;
+  function count(){ return Object.values(cart).reduce((a, b) => a + b, 0); }
+  function nav(){ document.getElementById("nav-cart").textContent = `Cart (${count()})`; }
+  function add(id, n){ cart[id] = (cart[id] || 0) + n; if (cart[id] <= 0) delete cart[id]; nav(); Lab.set({cart}); }
+  function shop(q){
+    document.title = "FreshCart groceries - Eva test"; Lab.set({step: "shop"});
+    view.innerHTML = `<div class="row"><input id="q" aria-label="Search products" placeholder="Search products" value="${q || ""}">
+      <button id="go">Search</button></div><div id="list"></div>`;
+    const list = view.querySelector("#list"), qq = (q || "").toLowerCase();
+    for (const p of L.PRODUCTS.filter(p => !qq || p.name.toLowerCase().includes(qq))) {
+      const d = document.createElement("div"); d.className = "card row";
+      d.innerHTML = `<span>${p.name}, ₹${p.price}</span><button>Add ${p.name} to cart</button>`;
+      d.querySelector("button").onclick = () => { add(p.id, 1); Lab.say(`Added ${p.name}. ${count()} items in the cart.`); };
+      list.appendChild(d);
+    }
+    const run = () => shop(view.querySelector("#q").value);
+    view.querySelector("#go").onclick = run;
+    view.querySelector("#q").onkeydown = e => { if (e.key === "Enter") run(); };
+  }
+  function showCart(){
+    document.title = "Your cart - FreshCart"; Lab.set({step: "cart"});
+    const ids = Object.keys(cart);
+    view.innerHTML = `<h2>Your cart</h2>` + (ids.length ? "" : "<p>Your cart is empty.</p>");
+    for (const id of ids) {
+      const d = document.createElement("div"); d.className = "card row";
+      d.innerHTML = `<span>${name(id)}: quantity ${cart[id]}</span><button>Remove one ${name(id)}</button><button>Add one more ${name(id)}</button>`;
+      const [minus, plus] = d.querySelectorAll("button");
+      minus.onclick = () => { add(id, -1); showCart(); }; plus.onclick = () => { add(id, 1); showCart(); };
+      view.appendChild(d);
+    }
+    if (ids.length) {
+      const t = document.createElement("p"); t.textContent = `Total ₹${L.cartTotal(cart)}`; view.appendChild(t);
+      const b = document.createElement("button"); b.textContent = "Proceed to checkout"; b.onclick = checkout; view.appendChild(b);
+    }
+  }
+  function checkout(){
+    document.title = "Delivery details - FreshCart"; Lab.set({step: "delivery"});
+    view.innerHTML = `<h2>Delivery details</h2>
+      <label>Full name <input id="d-name" aria-label="Full name"></label>
+      <label>Delivery address <input id="d-addr" aria-label="Delivery address"></label>
+      <label>Pincode <input id="d-pin" aria-label="Pincode"></label>
+      <div class="row" role="radiogroup" aria-label="Delivery slot">
+      <label><input type="radio" name="slot" value="morning" aria-label="Morning slot, 7 to 10 AM">Morning, 7 to 10 AM</label>
+      <label><input type="radio" name="slot" value="evening" aria-label="Evening slot, 6 to 9 PM">Evening, 6 to 9 PM</label></div>
+      <button id="d-next">Continue to payment</button>`;
+    view.querySelector("#d-next").onclick = () => {
+      const v = s => view.querySelector(s).value.trim(), slot = (view.querySelector("input[name=slot]:checked") || {}).value;
+      if (!v("#d-name") || !v("#d-addr") || !/^\d{6}$/.test(v("#d-pin")) || !slot) {
+        Lab.say("Please fill in your name, address, a 6-digit pincode and a delivery slot."); return;
+      }
+      Lab.set({address: {name: v("#d-name"), addr: v("#d-addr"), pin: v("#d-pin")}, slot});
+      Lab.paymentPage(view, L.cartTotal(cart), "FreshCart");
+    };
+  }
+  document.getElementById("nav-shop").onclick = () => shop("");
+  document.getElementById("nav-cart").onclick = showCart;
+  shop("");
+})();
+</script></body></html>
