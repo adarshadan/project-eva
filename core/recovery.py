@@ -109,6 +109,13 @@ def diagnose(act, result, before, after):
         return Diagnosis(why, tries)
     if kind in ("click", "double_click", "right_click"):
         tries = []
+        held = str((target or {}).get("state") or "")
+        if target and any(s in held for s in ("selected", "checked", "focused")) and "not checked" not in held:
+            # it already WAS in that state, so the click could not change it (grocery scenario 2026-12-15:
+            # a selected option clicked again and again, and then the wrong one chosen "to make progress")
+            return Diagnosis(f"{label} is already {held}: clicking it again changes nothing",
+                             ["if it is the one the GOAL asks for, it is done: go on to the next part",
+                              "if not, re-read the GOAL and click the control it names"])
         if target and any(r in str(target.get("role") or "").lower() for r in ("list item", "tree item", "row")):
             tries.append(f"double_click {label} (items in lists often need it)")
         sim = _similar(before, target or {})
@@ -134,10 +141,17 @@ def diagnose(act, result, before, after):
     return Diagnosis("the step changed nothing on screen", ["do something different from the last step"])
 
 
-def review(history, failures, ledger=None, limit=4):
-    """The short self-review that goes into the next prompt -- only while recovering from a failure."""
+def review(history, failures, ledger=None, limit=4, goal=""):
+    """The short self-review that goes into the next prompt -- only while recovering from a failure. It
+    starts from the GOAL again: a step that changed nothing is often the right action on the wrong target
+    (grocery scenario 2026-12-15: after three misses the wrong delivery slot was chosen to "make progress")."""
     worked = [h for h in history if " -- confirmed" in h or "the window changed" in h][-3:]
     lines = ["RECOVERY (the last step did not work -- review before acting):"]
+    if goal:
+        lines.append(f"Re-read the GOAL: {str(goal)[:400]}")
+        lines.append("Check the control you act on is the one the GOAL names, and look at its state in "
+                     "brackets (selected, checked, value) before acting: never pick a different option "
+                     "just to make something change.")
     if worked:
         lines.append("Worked so far: " + "; ".join(h.split(" -- ")[0] for h in worked))
     for f in failures[-limit:]:

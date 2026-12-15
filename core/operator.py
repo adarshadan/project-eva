@@ -77,7 +77,8 @@ def marks_from_elements(elements, screen=None, limit=MAX_MARKS):
         cx, cy = (l + r) // 2, (t + b) // 2
         if any(m["name"] == name and abs(m["x"] - cx) < 12 and abs(m["y"] - cy) < 12 for m in out):
             continue
-        out.append({"role": role, "name": name, "rect": [l, t, r, b], "x": cx, "y": cy})
+        out.append({"role": role, "name": name, "rect": [l, t, r, b], "x": cx, "y": cy,
+                    **({"state": str(e["state"])[:60]} if e.get("state") else {})})
     out.sort(key=lambda m: (m["rect"][1] // 12, m["rect"][0]))
     for i, m in enumerate(out[:limit], start=1):
         m["n"] = i
@@ -160,7 +161,13 @@ def draw_marks(img, marks, origin=(0, 0), scale=1.0):
 
 
 def mark_list(marks, limit=MAX_MARKS):
-    return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}'" for m in marks[:limit]) or "(no numbered controls)"
+    return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}'" + _state_note(m) for m in marks[:limit]) \
+        or "(no numbered controls)"
+
+
+def _state_note(m):
+    """' (selected)', ' (checked, focused)', ' (value: Kolkata)' -- what the control holds now, or ""."""
+    return f" ({m['state']})" if m.get("state") else ""
 
 
 def _grid_line(obs):
@@ -336,7 +343,7 @@ BATCH_MAX = 5
 
 
 def text_marks(marks, limit=MAX_MARKS_TEXT):
-    return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}' at {m['x']},{m['y']}" for m in marks[:limit]) \
+    return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}'{_state_note(m)} at {m['x']},{m['y']}" for m in marks[:limit]) \
         or "(no numbered controls)"
 
 
@@ -801,7 +808,7 @@ class Operator:
             if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
                 extra.append(f"THE PERSON FORBIDS (mandatory): '{n}'.")
         if self._recovering and self._failures:   # the self-review: only after a failure, never after success
-            extra.append(recovery.review(history, self._failures, self.ledger))
+            extra.append(recovery.review(history, self._failures, self.ledger, goal=goal))
         text = text_prompt(goal, history, tobs, notes, self.ledger, "\n".join(extra), self.batch_max)
         env, acts, failed = self._ask_text(text, route.tier)
         if failed:
@@ -969,7 +976,7 @@ class Operator:
         last = history[-1] if history else ""
         stuck = bool(last) and any(k in last for k in ("did NOT change", "FAILED", "WARNING", "does not fit"))
         if self._recovering and self._failures:
-            parts.append(recovery.review(history, self._failures, self.ledger))
+            parts.append(recovery.review(history, self._failures, self.ledger, goal=goal))
         # The local review answers the first failure (no model call); the planner is asked only when that
         # did not work either, or when the failure has no diagnosis of its own.
         if self.plan and stuck and self._last_see and (self._recovering >= 2 or not self._failures):
@@ -1399,7 +1406,7 @@ def observe_text():
     except Exception:
         rect = None
     title = fg.get("title") or ""
-    fp = hashlib.sha1(repr((title, [(m["role"], m["name"], tuple(m["rect"])) for m in marks], texts))
+    fp = hashlib.sha1(repr((title, [(m["role"], m["name"], tuple(m["rect"]), m.get("state", "")) for m in marks], texts))
                       .encode("utf-8", "ignore")).hexdigest()[:16]
     return {"marks": marks, "texts": texts, "title": title, "window": int(h), "rect": rect, "fp": fp,
             "text_only": True}

@@ -39,6 +39,43 @@ log = get_logger(__name__)
 # UI Automation ids
 P_RECT, P_TYPE, P_NAME, P_FOCUSABLE, P_ENABLED, P_AID, P_CLASS, P_HELP, P_OFFSCREEN = (
     30001, 30003, 30005, 30009, 30010, 30011, 30012, 30013, 30022)
+# A control's STATE, the same standard properties for every app (2026-12-15, grocery scenario: a radio
+# button that was clicked and selected looked "unchanged" because only names and places were read, so a
+# working click was failed three times and the job went round in circles).
+P_FOCUSED, P_PASSWORD, P_VALUE, P_SELECTED, P_EXPAND, P_TOGGLE = 30008, 30019, 30045, 30079, 30070, 30086
+# ... each read only where the control says it has that pattern (an unsupported one reads as its default,
+# e.g. every control "partly checked"); a value only for controls that hold one the person typed or chose.
+P_HAS_EXPAND, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE = 30028, 30036, 30041, 30043
+_STATE_PROPS = (P_FOCUSED, P_PASSWORD, P_VALUE, P_SELECTED, P_EXPAND, P_TOGGLE,
+                P_HAS_EXPAND, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE)
+_VALUE_ROLES = {"field", "combo box", "spinner", "slider", "document"}
+
+
+def _state(e, role="", name=""):
+    """'checked' / 'selected' / 'expanded' / 'collapsed' / 'focused' / 'value: ...' -- or "", from the
+    element's cached standard properties. A password field's value is never read."""
+    def get(pid):
+        try:
+            return e.GetCachedPropertyValue(pid)
+        except Exception:
+            return None
+    bits = []
+    if get(P_HAS_TOGGLE) is True:
+        tog = get(P_TOGGLE)
+        bits.append("checked" if tog == 1 else "partly checked" if tog == 2 else "not checked")
+    if get(P_HAS_SELITEM) is True and get(P_SELECTED) is True:
+        bits.append("selected")
+    if get(P_HAS_EXPAND) is True:
+        exp = get(P_EXPAND)
+        if exp in (0, 1, 2):
+            bits.append("expanded" if exp in (1, 2) else "collapsed")
+    if get(P_FOCUSED) is True:
+        bits.append("focused")
+    if role in _VALUE_ROLES and get(P_HAS_VALUE) is True and get(P_PASSWORD) is not True:
+        val = get(P_VALUE)
+        if isinstance(val, str) and val.strip() and " ".join(val.split()) != name:
+            bits.append("value: " + " ".join(val.split())[:40])
+    return ", ".join(bits)
 TREESCOPE_DESCENDANTS = 4
 ROLES = {50000: "button", 50001: "calendar", 50002: "check box", 50003: "combo box", 50004: "field",
          50005: "link", 50006: "image", 50007: "list item", 50008: "list", 50009: "menu", 50010: "menu bar",
@@ -68,7 +105,7 @@ def _dpi_aware():
 
 
 def snapshot_inproc(window_handle, max_elements=6000, retry_sparse=True):
-    """Every on-screen, named element of a window: [{name, role, rect, aid, enabled, focusable, help}]."""
+    """Every on-screen, named element of a window: [{name, role, rect, aid, enabled, focusable, help, state}]."""
     _dpi_aware()
     from pywinauto.uia_defines import IUIA
     iuia = IUIA().iuia
@@ -77,7 +114,7 @@ def snapshot_inproc(window_handle, max_elements=6000, retry_sparse=True):
 
     def grab():
         cr = iuia.CreateCacheRequest()
-        for pid in (P_RECT, P_TYPE, P_NAME, P_FOCUSABLE, P_ENABLED, P_AID, P_CLASS, P_HELP):
+        for pid in (P_RECT, P_TYPE, P_NAME, P_FOCUSABLE, P_ENABLED, P_AID, P_CLASS, P_HELP) + _STATE_PROPS:
             cr.AddProperty(pid)
         cond = iuia.CreateAndCondition(iuia.CreatePropertyCondition(P_OFFSCREEN, False),
                                        iuia.CreateNotCondition(iuia.CreatePropertyCondition(P_NAME, "")))
@@ -91,11 +128,13 @@ def snapshot_inproc(window_handle, max_elements=6000, retry_sparse=True):
                 rect = [int(r.left), int(r.top), int(r.right), int(r.bottom)]
                 if rect[2] - rect[0] < 2 or rect[3] - rect[1] < 2:
                     continue
-                out.append({"name": " ".join(str(e.CachedName or "").split())[:300],
-                            "role": ROLES.get(int(e.CachedControlType or 0), "other"),
+                name = " ".join(str(e.CachedName or "").split())[:300]
+                role = ROLES.get(int(e.CachedControlType or 0), "other")
+                out.append({"name": name, "role": role,
                             "rect": rect, "aid": str(e.CachedAutomationId or "")[:80],
                             "enabled": bool(e.CachedIsEnabled), "focusable": bool(e.CachedIsKeyboardFocusable),
-                            "help": " ".join(str(e.CachedHelpText or "").split())[:120]})
+                            "help": " ".join(str(e.CachedHelpText or "").split())[:120],
+                            "state": _state(e, role, name)})
             except Exception:
                 continue
         return out, n
