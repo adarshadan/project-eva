@@ -602,6 +602,22 @@ def iteration_settings_search_replay_health_routines():
         tt.finish("", failed=True, why="x")
         time.sleep(0.01)
     assert len(replay.failures(root)) == replay.KEEP
+    # never KEEP + 1, not even for a moment: the new replay moves in only after room is made (the save runs
+    # on the replay worker, and the CI's soak test counted 11 while a save was between moving in and pruning)
+    real_replace, seen = os.replace, []
+
+    def counting_replace(src, dst):
+        seen.append(len([n for n in os.listdir(root) if not n.startswith("_")]))
+        return real_replace(src, dst)
+    os.replace = counting_replace
+    try:
+        tt = replay.Trace("one more", root=root)
+        tt.step("click_coords", {}, "INTERACT", {"ok": False, "error": "x"}, 1)
+        tt.finish("", failed=True, why="x")
+    finally:
+        os.replace = real_replace
+    assert seen and max(seen) <= replay.KEEP - 1, seen
+    assert len(replay.failures(root)) == replay.KEEP
 
     # ---- the agent keeps a replay when the last action failed ----------------------------------
     replay.ROOT = os.path.join(d, "agent-replays")

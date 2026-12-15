@@ -164,6 +164,10 @@ class Trace:
         slug = re.sub(r"[^a-z0-9]+", "-", self.text.lower())[:40].strip("-") or "task"
         final = os.path.join(self.root, f"{stamp}-{slug}")
         os.makedirs(self.root, exist_ok=True)
+        # make room BEFORE the new one goes in: this runs on the replay worker, and anyone counting the
+        # replays meanwhile (tools/soak_test.py on the CI, 2026-12-15) must never see KEEP + 1
+        keep = int(_config("REPLAY_KEEP", KEEP))
+        prune(self.root, keep=max(1, keep - 1))
         if os.path.isdir(self.dir):
             shutil.rmtree(final, ignore_errors=True)
             os.replace(self.dir, final)
