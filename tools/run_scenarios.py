@@ -223,10 +223,14 @@ def run_desktop(chosen):
     import shutil
     import config
     config.OPERATOR_HALT_AT_PAYMENT = True          # this run only; the saved setting is not touched
+    import browser_agent
+    from tools.scenarios.cleanup import Tidy
     rows = []
+    tidy = Tidy(close_browser=browser_agent.close_browser)
     with LabServer() as lab:
         for sc in chosen:
             lab.reset(sc["id"])
+            tidy.begin()                             # what is there now; what appears after is the scenario's
             refused = []
             started = time.monotonic()
             result = None
@@ -251,6 +255,13 @@ def run_desktop(chosen):
             time.sleep(1)
             rows.append(score(sc, lab.state(sc["id"]), result, time.monotonic() - started, counter, refused))
             _print_row(rows[-1])
+            try:                                     # scored first: the saved file is part of the score
+                done, left = tidy.end()
+            except Exception as e:
+                done, left = [], [f"cleanup failed: {type(e).__name__}: {e}"]
+            rows[-1]["cleanup"] = {"removed": done, "left": left}
+            print(f"      cleanup: {len(done)} removed" + (f"; LEFT: {'; '.join(left)}" if left else ", screen back as it was"),
+                  flush=True)
     return rows
 
 

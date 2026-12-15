@@ -78,7 +78,7 @@ def marks_from_elements(elements, screen=None, limit=MAX_MARKS):
         if any(m["name"] == name and abs(m["x"] - cx) < 12 and abs(m["y"] - cy) < 12 for m in out):
             continue
         out.append({"role": role, "name": name, "rect": [l, t, r, b], "x": cx, "y": cy,
-                    **({"state": str(e["state"])[:60]} if e.get("state") else {})})
+                    **({"state": str(e["state"])[:200]} if e.get("state") else {})})
     out.sort(key=lambda m: (m["rect"][1] // 12, m["rect"][0]))
     for i, m in enumerate(out[:limit], start=1):
         m["n"] = i
@@ -382,7 +382,7 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         '"times": <for key>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for '
         'open_app>", "expect": "<a few words of a control or text that will be listed when this action worked, '
         'e.g. Save As>", "say": "<for done: what the list shows was achieved; for ask_person: the question; for '
-        'stuck: why>"}]}\n\n'
+        'stuck: why>", "why": "<how this action moves the goal forward>"}]}\n\n'
         "Rules:\n"
         "- FIRST make sure the right app or site is in front: open_url or open_app if it is not. Never act in a "
         "window that has nothing to do with the goal.\n"
@@ -394,6 +394,10 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "SHOW the goal achieved; say what shows it.\n"
         "- If a step did not change the screen, do something DIFFERENT next.\n"
         "- To correct what you typed, press backspace (key) rather than an on-screen Delete button.\n"
+        "- Every action must move the goal forward: give \"why\" for each, in a few words. Do not spend steps on "
+        "menus, tabs, toolbars or panels the goal and your plan do not need -- to enter text, type straight into "
+        "the editing area or the field. Read a field's value in brackets before typing: typing replaces what a "
+        "one-line field holds.\n"
         "- Close cookie or consent banners by declining what is optional; close pop-ups only with their own "
         "close button; never click an advert.\n"
         "- NEVER type a password, an OTP, a PIN, a card number or a phone number you were not given: use "
@@ -489,11 +493,83 @@ def _input_target(act, obs):
     return bool(m and str(m.get("role") or "").lower() in _INPUT_ROLES)
 
 
+_LINE_ROLES = ("field", "combo box", "spinner", "edit", "text field", "search box")   # one line: typing replaces
+
+
+def _norm_text(s):
+    return " ".join(str(s or "").split()).casefold()
+
+
+def field_value(m):
+    """The text a field holds, from its state (structure.py reads it), or None when it was not read."""
+    st = str((m or {}).get("state") or "")
+    return st.split("value: ", 1)[1] if "value: " in st else None
+
+
+def _same_control(m, obs):
+    """The control m in another look: same role and name, the nearest one."""
+    if not m:
+        return None
+    same = [x for x in (obs or {}).get("marks") or [] if x.get("role") == m.get("role") and x.get("name") == m.get("name")]
+    return min(same, key=lambda x: abs(x["x"] - m["x"]) + abs(x["y"] - m["y"]), default=None)
+
+
+def typed_check(act, before, after):
+    """After typing into a field whose text can be read: does it hold what was typed? (verdict, words) or None
+    when it cannot be told (no field, the value is not published, Enter was pressed and the field moved on)."""
+    n = _mark_number(act.get("mark"))
+    target = next((m for m in (before or {}).get("marks") or [] if m.get("n") == n), None) if n is not None else None
+    if not target or str(target.get("role") or "").lower() not in _INPUT_ROLES:
+        return None
+    now = _same_control(target, after)
+    got = field_value(now) if now else None
+    want = _norm_text(act.get("text"))
+    if got is None:
+        return None if (act.get("enter") or not now or field_value(target) is None) else \
+            ("unchanged", f"the field is EMPTY after typing, not {act.get('text')!r}")
+    have = _norm_text(got)
+    if want and (have == want or want in have or (len(got) >= 150 and want.startswith(have))):
+        return "confirmed", f"the field now holds {got[:80]!r}"
+    if act.get("enter"):
+        return None
+    return "unchanged", f"the field holds {got[:80]!r}, NOT what was typed ({str(act.get('text'))[:60]!r})"
+
+
+_REVEAL_ROLES = ("menu item", "menu bar item", "menu", "menu bar", "split button", "tab item", "tab", "toolbar",
+                 "tree item", "expander")
+
+
+def off_goal(act, obs, goal, plan=()):
+    """A click that only REVEALS more of the window -- a menu, a tab, a toolbar or panel, anything collapsed that
+    expands -- when neither the goal nor the plan the model wrote needs what is in it. The window changes, but
+    the job does not move (desktop scenario 2026-12-15: in an empty editor Eva opened the Edit menu instead of
+    typing). Controls that DO something (buttons, links, fields) are judged by what they change, never here.
+    Any app: the goal's and the plan's own words decide. Returns the control's name, or None."""
+    if act.get("action") not in ("click", "double_click"):
+        return None
+    n = _mark_number(act.get("mark"))
+    m = next((m for m in (obs or {}).get("marks") or [] if m.get("n") == n), None) if n is not None else None
+    if not m:
+        return None
+    reveals = str(m.get("role") or "").lower() in _REVEAL_ROLES or "collapsed" in str(m.get("state") or "")
+    if not reveals:
+        return None
+    name = [w for w in re.findall(r"[a-z0-9]+", str(m.get("name") or "").lower()) if len(w) > 2]
+    words = set(re.findall(r"[a-z0-9]+", " ".join([str(goal or "")] + [str(p) for p in plan or []]).lower()))
+    if not name or any(w in words or (w + "s") in words or w.rstrip("s") in words for w in name):
+        return None
+    return str(m.get("name") or "")
+
+
 def local_check(act, before, after):
     """After one action, from the control lists alone (no picture, no model):
     ("confirmed" | "changed" | "unchanged" | "unknown", words for the history)."""
     if after is None:
         return "unknown", "could not read the window afterwards"
+    if act["action"] == "type" and (before or {}).get("window") == after.get("window"):
+        checked = typed_check(act, before, after)
+        if checked:
+            return checked
     expect = str(act.get("expect") or "").strip()
     moved = (before or {}).get("fp") != after.get("fp") or (before or {}).get("window") != after.get("window")
     if expect and expected_seen(expect, after) and (moved or not expected_seen(expect, before)):
@@ -585,6 +661,11 @@ class Operator:
                 halted = self._halt(tobs, steps, history, notes)
                 if halted:
                     return halted
+                if route.mode == "ask":
+                    ended = self._ask_when_stuck(goal, history, steps, notes)
+                    if ended is not None:
+                        return ended
+                    continue
                 if route.mode == "text":
                     ended = self._text_round(goal, tobs, route, history, notes, steps)
                     if ended is not None:
@@ -841,6 +922,13 @@ class Operator:
             nl = n.lower()
             if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
                 extra.append(f"THE PERSON FORBIDS (mandatory): '{n}'.")
+        if route.why.startswith("stuck"):
+            tried = [h for h in history if not h.startswith("(")][-8:]
+            extra.append("YOU ARE STUCK: the last rounds did not move the job on. Re-read the GOAL. Already tried "
+                         "(do NOT repeat any of it):\n" + "\n".join(f"  - {h[:160]}" for h in tried) +
+                         "\nPropose a DIFFERENT approach: a keyboard shortcut, another control, typing the full "
+                         "value into a field, or first read the values shown in brackets. If nothing on this "
+                         "screen can do it, answer stuck and say what is in the way.")
         if self._recovering and self._failures:   # the self-review: only after a failure, never after success
             extra.append(recovery.review(history, self._failures, self.ledger, goal=goal))
         text = text_prompt(goal, history, tobs, notes, self.ledger, "\n".join(extra), self.batch_max)
@@ -975,7 +1063,12 @@ class Operator:
             halted = self._halt(after, steps, history, notes)
             if halted:
                 return halted
-            if verdict in ("confirmed", "changed") or (verdict == "unknown" and kind == "type"):
+            off = off_goal(act, now, goal, self.ledger.get("plan"))
+            if off and verdict in ("confirmed", "changed"):
+                # it opened, but nothing the goal or the plan needs: not progress (the screen changing is not the job)
+                history[-1] += (f" -- but neither the goal nor your plan needs anything in '{off}': this is NOT "
+                                "progress. Act on what the goal needs directly")
+            elif verdict in ("confirmed", "changed") or (verdict == "unknown" and kind == "type"):
                 progress = True
             if verdict in ("confirmed", "changed"):
                 # the limit is on the same action DOING NOTHING: six presses of "Add Bananas" that each add
@@ -998,6 +1091,19 @@ class Operator:
             self._recovering = (0 if progress else self._recovering) + 1
         else:
             self._recovering, self._failures = 0, []   # it worked: no review, nothing to avoid
+        return None
+
+    def _ask_when_stuck(self, goal, history, steps, notes):
+        """Rethinking did not help: ask the person, with a short note of where it is stuck. Their answer goes
+        into the history and the job goes on; no answer ends it as waiting for them."""
+        last = next((h for h in reversed(history) if not h.startswith("(")), "")
+        q = (f"I'm stuck on \"{goal[:90]}\": {last[:140]}. What should I try?" if last else
+             f"I'm stuck on \"{goal[:90]}\". What should I try?")
+        answer = self.wait_person(q)
+        if answer is None:
+            return self._end(False, f"stuck, waiting for you: {q}", steps, history, notes, needs_person=q)
+        history.append(f"I was stuck and asked the person -- they said: {answer!r}")
+        self._text_misses, self._recovering, self._failures = 0, 0, []
         return None
 
     def _fail(self, act, result, before, after, done_text):
@@ -1113,12 +1219,23 @@ class Operator:
             text = str(act.get("text") or "")
             if not text:
                 return "type (nothing to type)", {"ok": False, "error": "give the text to type"}
+            n = _mark_number(act.get("mark"))
+            target = next((m for m in (obs or {}).get("marks") or [] if m.get("n") == n), None) if n is not None else None
+            line = bool(target and str(target.get("role") or "").lower() in _LINE_ROLES) and not act.get("append")
+            held = field_value(target) if line else None
+            if held is not None and _norm_text(held) == _norm_text(text) and not act.get("enter"):
+                # read before acting: the field already holds it -- typing again would only double it
+                return f"{label} already holds {text[:40]!r}: not typed again", {"ok": True, "already": True}
             if where is not None:
                 r = self.dispatch("click_coords", {"x": where[0], "y": where[1],
                                                    "reason_no_element": f"operator: focus {label}"})
                 if r.get("denied") or (r.get("error") and not r.get("ok")):
                     return f"click {label} to type", r
                 self.sleep(0.25)
+            if held:
+                # a one-line field holding other text: typing REPLACES it (a click puts the caret mid-text, and
+                # the new text was spliced into the old -- desktop scenario 2026-12-15, a Save As file name)
+                self.dispatch("send_hotkey", {"keys": "ctrl+a", **({"window_handle": window} if window else {})})
             args = {"text": text}
             if window:
                 args["window_handle"] = window

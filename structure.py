@@ -48,6 +48,7 @@ P_FOCUSED, P_PASSWORD, P_VALUE, P_SELECTED, P_EXPAND, P_TOGGLE = 30008, 30019, 3
 P_HAS_EXPAND, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE = 30028, 30036, 30041, 30043
 _STATE_PROPS = (P_FOCUSED, P_PASSWORD, P_VALUE, P_SELECTED, P_EXPAND, P_TOGGLE,
                 P_HAS_EXPAND, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE)
+VALUE_MAX = 160                 # long enough to check a typed path or address against what the field holds
 _VALUE_ROLES = {"field", "combo box", "spinner", "slider", "document"}
 
 
@@ -74,7 +75,7 @@ def _state(e, role="", name=""):
     if role in _VALUE_ROLES and get(P_HAS_VALUE) is True and get(P_PASSWORD) is not True:
         val = get(P_VALUE)
         if isinstance(val, str) and val.strip() and " ".join(val.split()) != name:
-            bits.append("value: " + " ".join(val.split())[:40])
+            bits.append("value: " + " ".join(val.split())[:VALUE_MAX])
     return ", ".join(bits)
 TREESCOPE_DESCENDANTS = 4
 ROLES = {50000: "button", 50001: "calendar", 50002: "check box", 50003: "combo box", 50004: "field",

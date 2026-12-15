@@ -133,8 +133,9 @@ def test_router_sends_simple_steps_to_the_fast_model_as_text():
     ({"game": True, "text_obs": screen("Game", FORM[:3])}, "vision", "strong"),   # a game nothing can read
     ({"game": True}, "text", "fast"),                                         # a game its window reads as text
     ({"zoom_pending": True}, "vision", "strong"),
-    ({"text_misses": 3}, "vision", "strong"),                                 # recovery failed on both tiers
-    ({"text_misses": 2}, "text", "fast"),                                     # a usable tree: no screenshot yet
+    ({"text_misses": 3}, "ask", "strong"),                                    # rethinking did not help: the person
+    ({"text_misses": 2}, "text", "strong"),                                   # stuck: the strong model rethinks
+    ({"text_misses": 1}, "text", "fast"),
     ({"notes_changed": True}, "text", "strong"),
     ({"history": ["click [3] -- the window's controls did NOT change"]}, "text", "fast"),   # first recovery
     ({"history": ["click [3] -- the window's controls did NOT change"], "recovering": 1}, "text", "fast"),
@@ -210,16 +211,27 @@ def test_a_planned_list_stops_when_a_step_changes_nothing():
     assert "RECOVERY" in prompt_text and "did not react" in prompt_text   # ...with the diagnosis in hand
 
 
-def test_text_that_does_not_move_the_job_on_falls_back_to_the_eyes():
-    """Fast recovery, then strong recovery, and only then the screenshot."""
+def test_a_stuck_job_rethinks_with_the_strong_model_then_asks_the_person_never_the_eyes():
+    """Fast recovery, then the strong model rethinks with what was tried, then the person -- no screenshot."""
     pc = FakePC([screen("Form", FORM)])
     model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "click", "mark": 4}]},
                        {"actions": [{"action": "click", "mark": 5}]}])
-    o = make(pc, model, vision=[json.dumps({"action": "stuck", "say": "seen: nothing to do"})])
+    o = make(pc, model)
     out = o.run("submit the form")
     assert [t for t, _ in model.asked] == ["fast", "fast", "strong"]
-    assert len(o._vision_calls) == 1 and out["error"] == "seen: nothing to do"
-    assert o.routes[-1].mode == "vision"
+    rethink = model.asked[2][1]
+    assert "YOU ARE STUCK" in rethink and "click [3]" in rethink and "DIFFERENT approach" in rethink
+    assert not o._vision_calls and o.routes[-1].mode == "ask"
+    assert not out["ok"] and "stuck" in out["error"] and out.get("needs_person")
+
+
+def test_the_persons_answer_when_stuck_goes_into_the_job():
+    pc = FakePC([screen("Form", FORM)])
+    model = FakeModel([{"actions": [{"action": "click", "mark": 3}]}, {"actions": [{"action": "click", "mark": 4}]},
+                       {"actions": [{"action": "click", "mark": 5}]}, {"action": "done", "say": "submitted"}])
+    o = make(pc, model, wait_person=lambda q: "press ctrl+enter")
+    out = o.run("submit the form")
+    assert out["ok"] and "press ctrl+enter" in model.asked[-1][1]
 
 
 # ---- recovery (core/recovery.py) ---------------------------------------------------------------------
@@ -543,3 +555,70 @@ def test_a_save_as_dialog_is_filled_without_false_failures():
     o = make(pc, model)
     out = o.run("save the file as saved.txt")
     assert out["ok"] and not o._failures and len(model.asked) == 2
+
+
+def test_typing_reads_the_field_first_and_checks_it_afterwards():
+    # any app: a one-line field already holding other text is REPLACED (select all first), and checked after
+    def field(value):
+        m = mark(1, "combo box", "File name:", 300, 500)
+        m["state"] = f"value: {value}"
+        return [m, mark(2, "button", "Save", 600, 560)] + FORM[2:]
+    held = {"v": "old name.txt"}
+
+    def keys(pc, tool, args):
+        if tool == "type_text":
+            held["v"] = args["text"] if pc.selected else held["v"] + args["text"]
+        pc.selected = tool == "send_hotkey" and args.get("keys") == "ctrl+a"
+        pc.screens.append(screen("Save As", field(held["v"])))
+        pc.i = len(pc.screens) - 1
+    pc = FakePC([screen("Save As", field(held["v"]))], on_action=keys)
+    pc.selected = False
+    model = FakeModel([{"actions": [{"action": "type", "mark": 1, "text": "C:\\x\\new.txt"}]},
+                       {"action": "done", "say": "named"}])
+    o = make(pc, model)
+    out = o.run("name the file new.txt")
+    assert out["ok"] and held["v"] == "C:\\x\\new.txt", held
+    assert "the field now holds" in model.asked[-1][1]
+
+
+def test_text_already_in_the_field_is_not_typed_again_and_a_wrong_value_is_a_failure():
+    m = mark(1, "field", "City", 300, 100)
+    m["state"] = "value: Asansol"
+    before = screen("Form", [m] + FORM[1:])
+    o = make(FakePC([before]), FakeModel([]))
+    said, r = o._act({"action": "type", "mark": 1, "text": "asansol"}, before)
+    assert r.get("already") and "already holds" in said
+    m2 = dict(m, state="value: Asansolx")
+    after = screen("Form", [m2] + FORM[1:])
+    assert op.local_check({"action": "type", "mark": 1, "text": "Durgapur"}, before, after)[0] == "unchanged"
+    assert op.local_check({"action": "type", "mark": 1, "text": "Asansolx"}, before, after)[0] == "confirmed"
+
+
+def test_revealing_a_menu_tab_or_panel_the_goal_does_not_need_is_not_progress():
+    menus = [mark(1, "menu item", "Edit", 50, 10), mark(2, "menu item", "File", 20, 10),
+             mark(3, "document", "Text editor", 400, 300)] + FORM[3:]
+    s = screen("Untitled - Editor", menus)
+    goal = "type 'The answer is 42' and save it as answer.txt"
+    assert op.off_goal({"action": "click", "mark": 1}, s, goal) == "Edit"
+    assert op.off_goal({"action": "click", "mark": 3}, s, goal) is None              # the editing area
+    assert op.off_goal({"action": "click", "mark": 2}, s, "open the File menu") is None
+    assert op.off_goal({"action": "click", "mark": 1}, s, "use the edit menu to undo") is None
+    assert op.off_goal({"action": "click", "mark": 2}, s, goal, plan=["File > Save As, name answer.txt"]) is None
+    tabs = [mark(1, "tab item", "Layout", 50, 10), mark(2, "button", "Select QP-118", 300, 300)] + FORM[2:]
+    assert op.off_goal({"action": "click", "mark": 1}, screen("Docs", tabs), goal) == "Layout"   # any panel
+    assert op.off_goal({"action": "click", "mark": 2}, screen("Docs", tabs), goal) is None        # a button DOES
+
+
+def test_opening_an_unasked_menu_counts_as_no_progress():
+    menus = [mark(1, "menu item", "Edit", 50, 10), mark(3, "document", "Text editor", 400, 300)] + FORM[2:]
+    n = {"i": 0}
+
+    def opens(pc, tool, args):
+        n["i"] += 1
+        pc.screens.append(screen("Untitled - Editor", menus, texts=[f"menu open {n['i']}"]))
+        pc.i = len(pc.screens) - 1
+    pc = FakePC([screen("Untitled - Editor", menus)], on_action=opens)
+    model = FakeModel([{"actions": [{"action": "click", "mark": 1}]}, {"action": "done", "say": "x"}])
+    o = make(pc, model)
+    o.run("type 'hello' into the editor")
+    assert o._text_misses == 1 and "NOT progress" in model.asked[-1][1]

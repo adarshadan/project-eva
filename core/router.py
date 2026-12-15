@@ -77,6 +77,8 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     text_misses    text rounds in a row that did not move the job on
     first_round    no action taken yet in this job
     router_on      False = always the strong model (one model does all, as before)
+    text_misses    rounds in a row that did not move the job on: one short of max_text_misses, the strong model
+                   rethinks with what was tried; at max_text_misses the person is asked (mode "ask")
     recovering     failed rounds in a row (core/recovery.py): the FIRST recovery stays on the fast model
                    with the diagnosis in its prompt; only a second failure goes to the strong one. The
                    screenshot is the last resort: max_text_misses rounds (fast, then strong recovery) that
@@ -96,7 +98,11 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     if not readable(text_obs, min_marks):
         return Route("vision", "strong", "the window publishes too few controls to work from text")
     if text_misses >= max_text_misses:
-        return Route("vision", "strong", f"{text_misses} text rounds did not move the job on")
+        # the window CAN be read, and a fresh think did not help either: the person, not a picture model
+        # (2026-12-15: with the vision model not answering, a stuck job went round the same steps)
+        return Route("ask", "strong", f"stuck: {text_misses} rounds did not move the job on, even after rethinking")
+    if text_misses >= max_text_misses - 1:
+        return Route("text", "strong", f"stuck: {text_misses} rounds did not move the job on -- rethinking")
     if not router_on:
         return Route("text", "strong", "router off")
     if notes_changed:
