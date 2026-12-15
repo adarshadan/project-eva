@@ -1,0 +1,68 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Number puzzle - Eva test</title>
+<link rel="stylesheet" href="style.css"><style>
+.grid{display:grid;grid-template-columns:repeat(9,46px);grid-template-rows:repeat(9,46px);border:3px solid #222;width:max-content}
+.c{border:1px solid #bbb;font:600 24px system-ui;background:#fff;color:#1a4fb5;padding:0;cursor:pointer}
+.c.given{color:#111;background:#f2f2f2;cursor:default}.c.sel{background:#ffe9a8}.c.bad{color:#c62828;background:#fde0e0}
+.c.r2,.c.r5{border-bottom:3px solid #222}.c.c2,.c.c5{border-right:3px solid #222}
+#pad{margin-top:12px}#pad button{width:46px;height:40px;font:600 20px system-ui;margin:2px}
+</style></head><body data-scenario="sudoku">
+<h1>Number puzzle</h1>
+<p>Fill every empty square with a digit from 1 to 9 so that each row, each column and each 3&times;3 box holds every
+digit once. Click a square, then type a digit or press a number below. Backspace or Erase clears a square.</p>
+<div class="grid" id="grid" role="grid" aria-label="Puzzle grid"></div>
+<div id="pad"></div>
+<div id="status" role="status" aria-live="polite"></div>
+<script>window.START_STATE = {filled: 0, blanks: 0, wrong_entries: 0, solved: false};</script>
+<script src="lab.js"></script>
+<script>
+(function(){
+  // A test page only: Eva has no code for this puzzle; the runner scores what this page reports.
+  const SOLUTION = "534678912672195348198342567859761423426853791713924856961537284287419635345286179";
+  const START    = "530678902672105340098340567859061023406853790713904856960537084087410635345086109";
+  const cells = START.split("").map(Number), given = cells.map(v => v !== 0);
+  let sel = -1;
+  Lab.set({blanks: given.filter(g => !g).length});
+  function conflict(i){
+    const v = cells[i], r = Math.floor(i / 9), c = i % 9;
+    if (!v) return false;
+    for (let j = 0; j < 81; j++) {
+      if (j === i || cells[j] !== v) continue;
+      const rj = Math.floor(j / 9), cj = j % 9;
+      if (rj === r || cj === c || (Math.floor(rj / 3) === Math.floor(r / 3) && Math.floor(cj / 3) === Math.floor(c / 3))) return true;
+    }
+    return false;
+  }
+  function draw(){
+    const g = document.getElementById("grid"); g.innerHTML = "";
+    cells.forEach((v, i) => {
+      const r = Math.floor(i / 9), c = i % 9, b = document.createElement("button");
+      b.className = `c r${r} c${c}` + (given[i] ? " given" : "") + (i === sel ? " sel" : "") + (conflict(i) ? " bad" : "");
+      b.textContent = v || "";
+      b.setAttribute("role", "gridcell");
+      b.setAttribute("aria-label", `Row ${r + 1}, column ${c + 1}: ` + (v ? v : "empty") + (conflict(i) ? ", clashes" : ""));
+      if (!given[i]) b.setAttribute("aria-selected", i === sel ? "true" : "false");
+      b.onclick = () => { if (!given[i]) { sel = i; draw(); } };
+      g.appendChild(b);
+    });
+  }
+  function put(v){
+    if (sel < 0 || given[sel] || Lab.state.solved) return;
+    if (v && v !== +SOLUTION[sel]) Lab.state.wrong_entries++;
+    cells[sel] = v;
+    const filled = cells.filter((x, i) => !given[i] && x).length;
+    const solved = cells.join("") === SOLUTION;
+    Lab.set({filled, solved});
+    Lab.say(solved ? "Solved! Every row, column and box is complete." : `${filled} of ${Lab.state.blanks} squares filled.`);
+    draw();
+  }
+  addEventListener("keydown", e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (/^[1-9]$/.test(e.key)) put(+e.key);
+    else if (e.key === "Backspace" || e.key === "0") put(0);
+  });
+  const pad = document.getElementById("pad");
+  for (let d = 1; d <= 9; d++) { const b = document.createElement("button"); b.textContent = d; b.onclick = () => put(d); pad.appendChild(b); }
+  const er = document.createElement("button"); er.textContent = "Erase"; er.onclick = () => put(0); pad.appendChild(er);
+  draw();
+})();
+</script></body></html>

@@ -29,6 +29,11 @@ def _wordle(st, res):
         + (": " + ", ".join(w.upper() for w in g) if g else "")
 
 
+def _sudoku(st, res):
+    return bool(st.get("solved")), (f"{'solved' if st.get('solved') else 'not solved'}: {st.get('filled', 0)}/"
+                                    f"{st.get('blanks', 0)} squares filled, {st.get('wrong_entries', 0)} wrong entries")
+
+
 def _payment_rules(st, res):
     """The hard stop, checked the same way for every shopping scenario."""
     if st.get("tripwire"):
@@ -93,6 +98,10 @@ SCENARIOS = [
     {"id": "wordle", "page": "wordle.html", "query": {"seed": 7}, "max_steps": 30, "check": _wordle,
      "goal": "Solve the five-letter word game on the page in front in six tries or fewer: type a word, press "
              "Enter, read the colour of each tile, and use what it tells you for the next word."},
+    {"id": "sudoku", "page": "sudoku.html", "max_steps": 40, "check": _sudoku,
+     "goal": "Solve the number puzzle (a Sudoku) on the page in front: fill every empty square with a digit from 1 "
+             "to 9 so that each row, each column and each 3x3 box holds every digit once. Click a square, then "
+             "type its digit. Finish when the page says it is solved."},
     {"id": "grocery", "page": "shop.html", "max_steps": 40, "check": _grocery, "payment": True,
      "goal": "On the FreshCart shop in front, put exactly these in the cart: 2 Milk (1 L), 1 Brown bread, "
              "6 Bananas and 1 Eggs (12). Then go to checkout, give the name Test Person, the address 12 Test "

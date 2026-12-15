@@ -237,6 +237,9 @@ def run_desktop(chosen):
                 if sc.get("windows_only"):
                     shutil.rmtree(S.SANDBOX, ignore_errors=True)
                     os.makedirs(S.SANDBOX, exist_ok=True)
+                    # the last web test's page (a payment page) must not be what this one starts in front of
+                    agent.dispatch("browser_open", {"url": lab.url("blank.html")})
+                    time.sleep(2)
                 else:
                     agent.dispatch("browser_open", {"url": lab.url(sc["page"], **sc.get("query", {}))})
                     time.sleep(3)                    # the browser comes up and the page draws

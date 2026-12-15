@@ -393,6 +393,7 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "- done, ask_person, stuck and look stand ALONE in the list. done ONLY when the controls and text above "
         "SHOW the goal achieved; say what shows it.\n"
         "- If a step did not change the screen, do something DIFFERENT next.\n"
+        "- To correct what you typed, press backspace (key) rather than an on-screen Delete button.\n"
         "- Close cookie or consent banners by declining what is optional; close pop-ups only with their own "
         "close button; never click an advert.\n"
         "- NEVER type a password, an OTP, a PIN, a card number or a phone number you were not given: use "
@@ -539,6 +540,7 @@ class Operator:
         self._zoom_shown = False
         self.calls = {"text_fast": 0, "text_strong": 0, "vision": 0}
         self.routes = []
+        self._typed_in = None                  # the window this job last typed into (erase_by_key)
         self.views = {}                        # which view each step was decided from: tree / ocr / vision
         self.local_tier = local_tier           # read a thin window with local OCR before asking the eyes
         self._vision_down = 0                  # steps left to work by text after the vision model failed
@@ -867,6 +869,9 @@ class Operator:
             kind = act["action"]
             if kind == "click" and str(act.get("text") or "").strip():
                 act["action"] = kind = "type"
+            erase = erase_by_key(act, now, self._typed_in)
+            if erase:
+                act, kind = erase, "key"
             if kind == "type" and _looks_secret(act.get("text", ""), goal, notes):
                 history.append("refused to type what looks like an OTP/PIN that the person did not give -- "
                                "use ask_person so they type it themselves")
@@ -895,6 +900,12 @@ class Operator:
                                  notes)
             done_text, result = self._act(act, now)
             steps.append({"action": kind, "what": done_text, "ok": bool(result.get("ok", "error" not in result))})
+            if erase:
+                done_text += " (Backspace on the keyboard, for text I typed myself)"
+            if kind == "type" and not result.get("denied"):
+                self._typed_in = now.get("window")
+            elif kind in ("open_url", "open_app"):
+                self._typed_in = None
             if result.get("denied"):
                 history.append(f"{done_text} -- the person declined it")
                 return self._end(False, f"you declined: {done_text}", steps, history, notes)
@@ -1231,6 +1242,24 @@ def _near(a, b, within=40):
             abs(float(a[1]) - float(b[1])) <= within
     except (TypeError, ValueError, IndexError):
         return False
+
+
+_ERASE_NAME = re.compile(r"\s*(delete|del|backspace|erase|\u232b|\u2190)\s*", re.I)
+
+
+def erase_by_key(act, obs, typed_in):
+    """Correcting what this job just typed is the keyboard's Backspace, not a click on an on-screen button
+    named Delete / Erase / Backspace: such a click is held for the person's approval like any delete, and
+    for a letter it typed itself that approval is never the point (scenario suite, 2026-12-15: a word game's
+    on-screen "Delete" key stopped the job). Only when the last thing typed was typed into this same window;
+    every other delete stays held. Returns the key action, or None."""
+    if act.get("action") not in ("click", "double_click") or not typed_in or typed_in != (obs or {}).get("window"):
+        return None
+    n = _mark_number(act.get("mark"))
+    target = next((m for m in (obs or {}).get("marks") or [] if m.get("n") == n), None) if n is not None else None
+    if not target or not _ERASE_NAME.fullmatch(str(target.get("name") or "")):
+        return None
+    return {"action": "key", "keys": "backspace", "times": max(1, min(int(act.get("times") or 1), 30))}
 
 
 def _mark_number(v):

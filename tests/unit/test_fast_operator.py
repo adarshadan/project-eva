@@ -487,3 +487,31 @@ def test_brain_is_swappable():
 def test_config_defaults():
     assert config.OPERATOR_TEXT_FIRST is True and 1 <= config.OPERATOR_BATCH_MAX <= 8
     assert config.OPERATOR_FAST_MODEL and "key" not in config.OPERATOR_FAST_MODEL.lower()
+
+
+def test_correcting_own_typing_presses_backspace_not_an_on_screen_delete_button():
+    # any app: a field, and an on-screen key named "Delete" that a click would need the person's approval for
+    marks = [mark(1, "field", "Answer", 200, 100), mark(2, "button", "Enter", 200, 200),
+             mark(3, "button", "Delete", 300, 200)] + FORM[3:]
+    n = {"i": 0}
+
+    def moves(pc, tool, args):
+        n["i"] += 1
+        pc.screens.append(screen("Puzzle", marks, texts=[f"after {n['i']}"]))
+        pc.i = len(pc.screens) - 1
+    pc = FakePC([screen("Puzzle", marks)], on_action=moves)
+    model = FakeModel([{"actions": [{"action": "type", "mark": 1, "text": "abcd"}]},
+                       {"actions": [{"action": "click", "mark": 3}]},
+                       {"action": "done", "say": "fixed"}])
+    out = make(pc, model).run("type the answer")
+    tools = [t for t, _ in pc.calls]
+    assert out["ok"] and "send_hotkey" in tools and "backspace" in str(pc.calls[-1][1]).lower()
+    assert not any(t.startswith("click") and "Delete" in str(a) for t, a in pc.calls)
+
+
+def test_an_on_screen_delete_is_still_a_click_when_nothing_was_typed():
+    marks = [mark(1, "field", "Answer", 200, 100), mark(3, "button", "Delete", 300, 200)] + FORM[2:]
+    assert op.erase_by_key({"action": "click", "mark": 3}, screen("Files", marks), None) is None
+    assert op.erase_by_key({"action": "click", "mark": 3}, screen("Files", marks, window=5), 100) is None   # other window
+    assert op.erase_by_key({"action": "click", "mark": 1}, screen("Files", marks), 100) is None              # not an erase key
+    assert op.erase_by_key({"action": "click", "mark": 3}, screen("Files", marks), 100)["keys"] == "backspace"
