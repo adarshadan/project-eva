@@ -40,6 +40,10 @@ MAX_MARKS = 100          # vision route: boxes drawn on the picture (70 cut a ch
 MAX_MARKS_TEXT = 150     # text route: a list costs no picture space (laptop chess run 2026-12-15)
 SETTLE_SECONDS = 0.7
 NO_CHANGE_LIMIT = 3
+# A vision look: first try, then once more SHORTER (a busy service rarely frees up in a long second wait);
+# after that the next VISION_DOWN_ROUNDS steps go by the control list when the window has one.
+VISION_DEADLINES = (40.0, 15.0)
+VISION_DOWN_ROUNDS = 3
 SAME_ACTION_LIMIT = 3
 POINTED = ("click", "double_click", "right_click", "type", "scroll")
 ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "zoom", "open_url", "open_app",
@@ -535,6 +539,7 @@ class Operator:
         self._zoom_shown = False
         self.calls = {"text_fast": 0, "text_strong": 0, "vision": 0}
         self.routes = []
+        self._vision_down = 0                  # steps left to work by text after the vision model failed
         self._failures = []                    # this problem's failed actions: what, cause, screen (recovery)
         self._recovering = 0                   # failed rounds in a row; 0 = no review, no recovery block
 
@@ -572,18 +577,19 @@ class Operator:
                 return self._end(False, "I could not see the screen (desktop screen capture unavailable; use browser tools, window text APIs, or web tools)", steps, history, notes)
             text = prompt(goal, history, obs, notes, self.ledger, self._extra(history, obs, goal, notes))
             self.calls["vision"] += 1
-            try:
-                raw = self.decide(text, obs)
-            except Exception as e:
-                # 22:21 on the PC: one 500 from the model service ended a job 33 steps in. Once more,
-                # after a pause, before giving up.
-                log.info(f"Operator: the vision model failed ({str(e)[:100]}); trying once more")
-                self.sleep(3.0)
-                try:
-                    raw = self.decide(text, obs)
-                except Exception as e2:
-                    return self._end(False, f"the vision model did not answer ({str(e2)[:120]})", steps, history,
-                                     notes)
+            raw, why = self._ask_vision(text, obs)
+            if raw is None:
+                # Chess and Wordle, 2026-12-15: both vision models busy, two full tries, ~2.5 min of silence,
+                # then the job ended -- with a usable control list on screen all along. Work from it.
+                tobs = self._read_text() if text_first else None
+                if tobs is not None and self._tree_usable(tobs):
+                    self._vision_down = VISION_DOWN_ROUNDS
+                    history.append(f"(the vision model did not answer -- {why[:80]}; working from the window's "
+                                   "control list instead)")
+                    log.info(f"Operator: vision down ({why[:80]}) -- the next {VISION_DOWN_ROUNDS} steps go by text")
+                    obs = None
+                    continue
+                return self._end(False, f"the vision model did not answer ({why[:120]})", steps, history, notes)
             act = parse_action(raw)
             if act is None:
                 history.append("(my reply could not be read; answer with the JSON object only)")
@@ -734,13 +740,42 @@ class Operator:
         except Exception:
             return False
 
+    def _tree_usable(self, tobs):
+        from core import router
+        return router.readable(tobs, self.min_marks)
+
+    def _ask_vision(self, text, obs):
+        """One look, retried once with a shorter deadline. (raw, "") or (None, why)."""
+        import inspect
+        try:
+            takes_deadline = "deadline" in inspect.signature(self.decide).parameters
+        except (TypeError, ValueError):
+            takes_deadline = False
+        why = ""
+        for i, secs in enumerate(VISION_DEADLINES):
+            try:
+                return (self.decide(text, obs, deadline=secs) if takes_deadline else self.decide(text, obs)), ""
+            except Exception as e:
+                why = str(e)[:160] or type(e).__name__
+                log.info(f"Operator: the vision model failed ({why[:100]})"
+                         + ("; once more, shorter" if i + 1 < len(VISION_DEADLINES) else ""))
+                if i + 1 < len(VISION_DEADLINES):
+                    self.sleep(1.0)
+        return None, why
+
     def _route(self, goal, history, notes, notes_seen, steps):
         from core import router
         tobs = self._read_text()
+        vision_down = self._vision_down > 0
+        if vision_down:
+            self._vision_down -= 1
         route = router.choose(goal, tobs, history, notes_changed=len(notes) > notes_seen,
                               game=self._in_game(goal, tobs), zoom_pending=self._zoom_shown,
                               text_misses=self._text_misses, min_marks=self.min_marks,
-                              first_round=not steps, router_on=self.router_on, recovering=self._recovering)
+                              first_round=not steps, router_on=self.router_on, recovering=self._recovering,
+                              vision_down=vision_down)
+        if vision_down and route.mode == "text":
+            self._zoom_shown = False                   # a look that cannot be had is not pending
         self.routes.append(route)
         log.info(f"Operator route: {route.mode}/{route.tier} ({route.why})")
         return route, tobs
@@ -1391,15 +1426,16 @@ def decide_with_brain(prompt_text, tier):
     return brain.get_brain().text(prompt_text, tier)
 
 
-def decide_with_vision(prompt_text, obs):
+def decide_with_vision(prompt_text, obs, deadline=None):
     """2026-10-28 (tools/vision_trial.py, six word-game boards with known answers): the same model read 6/6
     exactly with thinking on and 0/6 with it off (grey rows reported green, typed letters missed). The
-    operator acts on what it sees, so it looks with thinking on (config.OPERATOR_VISION_THINKING)."""
+    operator acts on what it sees, so it looks with thinking on (config.OPERATOR_VISION_THINKING).
+    deadline: seconds for this look, all models tried included (the operator retries shorter)."""
     import config
     import vision
     think = bool(getattr(config, "OPERATOR_VISION_THINKING", True))
-    return vision._ask(prompt_text, obs["b64"], max_tokens=1200, deadline=time.monotonic() + (75 if think else 45),
-                       think=think)
+    secs = float(deadline) if deadline else (75 if think else 45)
+    return vision._ask(prompt_text, obs["b64"], max_tokens=1200, deadline=time.monotonic() + secs, think=think)
 
 
 def to_screen_vision(point, obs):

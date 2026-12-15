@@ -26,7 +26,7 @@ _HARD_WORDS = re.compile(
 # (desktop scenario 2026-12-15: Ctrl+S opened "Save as", the expect said "Save As dialog", and every such
 # step went to the strong model as a failure).
 _TROUBLE = ("did NOT change", "FAILED", "WARNING", "does not fit", "no longer on screen", "could not",
-            "declined", "not repeating")
+            "declined", "not repeating", "moved nothing")
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,8 @@ def last_step_troubled(history) -> bool:
 
 
 def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pending=False, text_misses=0,
-           min_marks=6, max_text_misses=3, first_round=False, router_on=True, recovering=0) -> Route:
+           min_marks=6, max_text_misses=3, first_round=False, router_on=True, recovering=0,
+           vision_down=False) -> Route:
     """The route for the next model call.
 
     text_obs       the text view of the screen now (None when it could not be read)
@@ -79,7 +80,10 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
                    with the diagnosis in its prompt; only a second failure goes to the strong one. The
                    screenshot is the last resort: max_text_misses rounds (fast, then strong recovery) that
                    did not move the job on, or a tree that is empty or unusable.
+    vision_down    the vision model just failed twice: a readable window goes by text for a few steps
     """
+    if vision_down and text_obs is not None and readable(text_obs, min_marks):
+        return Route("text", "strong", "the vision model is not answering: working from the control list")
     if zoom_pending:
         return Route("vision", "strong", "a closer look was asked for")
     if game:

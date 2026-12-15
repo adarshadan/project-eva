@@ -279,6 +279,55 @@ def test_a_dialog_the_job_opened_is_worked_in_not_pushed_back():
     assert ("type_text", {"text": "test.txt", "window_handle": 200}) in pc.calls
 
 
+def test_every_control_is_listed_not_just_the_first_70():
+    """Chess, 2026-12-15: 64 squares and the page's controls passed 70, and ranks 1-2 were cut."""
+    els = [{"role": "button", "name": f"{c}{r}", "rect": [x * 60, y * 60, x * 60 + 56, y * 60 + 56]}
+           for y, r in enumerate(range(8, 0, -1)) for x, c in enumerate("abcdefgh")]
+    els += [{"role": "link", "name": f"nav {i}", "rect": [1000, i * 30, 1100, i * 30 + 20]} for i in range(30)]
+    marks = op.marks_from_elements(els, screen=(1920, 1080))
+    assert len(marks) == 94 and {"a1", "g1"} <= {m["name"] for m in marks}
+    assert "'a1'" in op.text_marks(marks)
+
+
+def test_a_scroll_that_moves_nothing_is_a_failure_and_is_not_repeated():
+    pc = FakePC([screen("Chess", FORM)])
+    model = FakeModel([{"actions": [{"action": "scroll", "mark": 5, "direction": "down"}]},
+                       {"actions": [{"action": "scroll", "mark": 5, "direction": "down"}]},
+                       {"actions": [{"action": "stuck", "say": "nothing more"}]}])
+    o = make(pc, model)
+    out = o.run("find rank 1")
+    assert [t for t, _ in pc.calls] == ["scroll"]                   # the second, identical scroll was refused
+    assert "does not scroll" in model.asked[1][1]                   # the diagnosis reached the model
+
+
+def test_vision_that_does_not_answer_is_retried_shorter_then_the_control_list_is_used():
+    """Chess and Wordle, 2026-12-15: two full vision tries (~2.5 min of silence), then the job ended."""
+    pc = FakePC([screen("Form", FORM)])
+    asked = []
+
+    def decide(p, obs, deadline=None):
+        asked.append(deadline)
+        raise TimeoutError("Request timed out.")
+    model = FakeModel([{"actions": [{"action": "look"}]}, {"actions": [{"action": "done", "say": "from the list"}]}])
+    o = op.Operator(pc.dispatch, lambda crop=None: {"b64": "x", "dims": (100, 100), "marks": [], "fp": "v"}, decide,
+                    sleep=lambda s: None, observe_text=pc.observe_text, decide_text=model)
+    out = o.run("check the form")
+    assert asked == list(op.VISION_DEADLINES) and asked[1] < asked[0]     # once more, shorter
+    assert out["ok"] and out["result"] == "from the list"
+    assert o.routes[-1].mode == "text" and "vision model is not answering" in o.routes[-1].why
+
+
+def test_vision_failure_with_no_usable_tree_still_ends_the_job():
+    pc = FakePC([screen("Game", [mark(1, "image", "", 10, 10)])])
+
+    def decide(p, obs, deadline=None):
+        raise TimeoutError("Request timed out.")
+    o = op.Operator(pc.dispatch, lambda crop=None: {"b64": "x", "dims": (100, 100), "marks": [], "fp": "v"}, decide,
+                    sleep=lambda s: None, observe_text=pc.observe_text, decide_text=FakeModel([]))
+    out = o.run("finish the puzzle")
+    assert not out["ok"] and "did not answer" in out["error"]
+
+
 def test_diagnose_names_the_cause_and_a_different_approach():
     from core import recovery
     form = screen("Save as", [mark(1, "combo box", "File name:", 700, 550), mark(2, "button", "Save", 950, 650)])

@@ -95,6 +95,11 @@ def diagnose(act, result, before, after):
         tries.append("scroll it into view, or close whatever covers it")
         return Diagnosis(f"{label or 'the control'} did not react (disabled, covered, or not the real target)",
                          tries)
+    if kind == "scroll":
+        return Diagnosis("the scroll moved nothing: this view does not scroll (or not there)",
+                         ["everything that can be listed is in the list already: act on a listed control",
+                          "scroll a different area (give the mark of the list or panel that scrolls)",
+                          "or use look if what you need is drawn, not listed"])
     if kind == "key":
         return Diagnosis(f"the keys '{act.get('keys')}' had no effect in this window",
                          ["click the control that does it, from the list", "or focus the right field first"])
