@@ -123,8 +123,7 @@ def marks_from_words(words, origin=(0, 0), limit=MAX_MARKS):
 
 
 def text_rows(elements, limit=60):
-    """Every labelled element as text, ROW BY ROW top to bottom (a game board reads as its rows:
-    "1st letter, C, absent | 2nd letter, R, present in another position | ...")."""
+    """Every labelled element as text, ROW BY ROW top to bottom (a grid of controls reads as its rows)."""
     rows = {}
     for e in elements or []:
         name = " ".join(str(e.get("name") or "").split())
@@ -168,14 +167,6 @@ def _grid_line(obs):
     from core import locate
     try:
         return locate.grid_note(locate.Grid.from_dict(obs["grid"]))
-    except Exception:
-        return ""
-
-
-def _board_line(obs):
-    from core import locate
-    try:
-        return locate.board_note(obs)
     except Exception:
         return ""
 
@@ -224,7 +215,6 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         + (f"{extra}\n" if extra else "")
         + f"\nThe screenshot is {w}x{h}. Numbered pink boxes mark the controls you can use:\n{mark_list(obs.get('marks') or [])}\n"
         + (_grid_line(obs) + "\n" if obs.get("grid") else "")
-        + (_board_line(obs) + "\n" if obs.get("squares") else "")
         + (_template_line() + "\n" if _template_line() else "") + "\n"
         "First LOOK: what is on the screen now, and did your last step do what it was meant to? Then decide the "
         "ONE action that this screen calls for.\n"
@@ -234,17 +224,13 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         'goal -- in a game: every result so far>"], "expect": "<what the screen will show if THIS action works>", '
         '"action": "<one of: click, double_click, '
         'right_click, type, key, scroll, wait, zoom, open_url, open_app, done, ask_person, stuck>", "mark": <number '
-        'of the box, for click/type/scroll/zoom>, "square": "<a board square such as e2, when a chess board is '
-        'marked: lands in its middle>", "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "find": "<words shown on the screen to press, when no box '
+        'of the box, for click/type/scroll/zoom>, "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "find": "<words shown on the screen to press, when no box '
         'fits: found and pressed exactly by the PC>", "cell": "<a grid cell such as D7 or D7.3, when no box and no words '
         'fit>", "find_image": "<the name of a known picture, if a list of them is given>", "nth": <which one of several '
         'matches of find_image, default 1>, "point": [x, y] (0-1000 normalised, ONLY if nothing else fits), "text": '
         '"<for type>", "enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+l, enter, esc, '
         'tab, backspace>", "times": <for key: how many presses, default 1>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for open_app, e.g. '
-        'notepad>", "say": "<for done: what was achieved; for ask_person: the question; for stuck: why>", '
-        '"board": <ONLY in a letter-feedback word game (Wordle and the like): every SCORED row you see, top to '
-        'bottom, as [["CRANE", "bbygb"], ...] with g = green/right place, y = yellow/elsewhere, b = grey/not in '
-        'the word; [] if none yet>}\n\n'
+        'notepad>", "say": "<for done: what was achieved; for ask_person: the question; for stuck: why>"}\n\n'
         "Rules:\n"
         "- FIRST make sure the right app or site is in front. If the goal names a website and no browser shows "
         "it, use open_url (it opens in my browser and comes to the front); if it needs an app that is not open, "
@@ -255,18 +241,17 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         "near-identical items) or you cannot read a label: the next screenshot shows only that area, larger, "
         "with its boxes numbered. Then act on the right box.\n"
         "- ONE action per reply. Say WHAT to press and the PC finds WHERE, exactly: first choice a numbered box; "
-        "if none fits, \"find\" with the words written on or next to it; if it has no words (a square on a board, a "
-        "spot on a canvas or map), \"cell\" from the grid (a ninth of a cell, like D7.3, for small targets); a "
+        "if none fits, \"find\" with the words written on or next to it; if it has no words (a spot on a canvas, "
+        "a picture or a map), \"cell\" from the grid (a ninth of a cell, like D7.3, for small targets); a "
         "'point' only if none of these fits. NEVER click an unrelated numbered box (like side ads, nav items, or "
         "headers) just because it has a number.\n"
         "- Stay on the site the goal names; do not switch to a different site that looks similar.\n"
         "- USER CORRECTIONS ARE STRICT NEGATIVE AND POSITIVE CONSTRAINTS: If the person's feedback says to avoid "
         "something or focus somewhere, you must obey without exception.\n"
         "- type clicks the box first (when you give one) and types there; give enter:true to submit.\n"
-        "- Enter a word or text with ONE type action, not letter by letter on an on-screen keyboard (live "
-        "Wordle: five steps per guess ran out the budget). For a game board with no text box, type with no "
-        "box: the keys go to the page. Use on-screen keys only if typing did not reach it. A word game takes the keys as soon as its page is in "
-        "front: never click a tile or an empty row to 'focus' it -- just type the word with enter:true.\n"
+        "- Enter a word or text with ONE type action, not character by character on an on-screen keyboard. "
+        "Where there is no text box, type with no box: the keys go to the window in front. Use on-screen keys "
+        "only if typing did not reach it.\n"
         "- Look at the result of your last step before the next. If it changed nothing, do something "
         "DIFFERENT (a pop-up, banner or dialog in the way? the wrong field? scroll to it?).\n"
         "- Close cookie/consent banners by declining what is optional ('Reject all', 'Necessary only'). For ads/popups, "
@@ -428,7 +413,7 @@ def parse_actions(raw, batch_max=BATCH_MAX):
             act = "look"                      # a closer look needs the picture
         if act not in TEXT_ACTIONS:
             continue
-        it = {k: v for k, v in it.items() if k not in ("point", "box", "cell", "square")}   # no pixels or grid from text
+        it = {k: v for k, v in it.items() if k not in ("point", "box", "cell")}   # no pixels or grid from text
         it["action"] = act
         if act in FINAL:
             if not out:
@@ -537,8 +522,6 @@ class Operator:
         self.plan = plan                       # plan(prompt, hard) -> raw JSON text; None = one model does all
         self.ledger = {"plan": [], "facts": [], "check": ""}
         self._last_see = ""
-        self._board = []
-        self._seen_board = []                  # a word game board as the eyes read its colours
         self.observe_text, self.decide_text = observe_text, decide_text
         self.halt_when = halt_when
         self.capture = capture                 # capture() -> (plain screenshot, its top-left): for "find" on text
@@ -613,25 +596,6 @@ class Operator:
             log.info(f"Operator step {step}: {kind} {_brief(act)} -- sees: {str(act.get('see', ''))[:120]}")
             self._last_see = str(act.get("see") or "")[:400]
             self._keep(act)
-            typed = getattr(self, "_typed", "")
-            # Once per string: live Wordle 2026-10-28 08:40, the tile labels said "SS" was still typed while
-            # the eyes saw GROSS scored (labels lag the flip animation) -- blocking again stalled the game.
-            if typed and typed in getattr(self, "_typed_warned", set()):
-                typed = ""
-            if kind == "type" and typed and str(act.get("text") or "").strip().isalpha():
-                self._typed_warned = getattr(self, "_typed_warned", set()) | {typed}
-                log.info(f"Operator: the row still holds {typed!r} -- not typing {act.get('text')!r} on top of it")
-                history.append(f"you were about to type {str(act.get('text'))!r}, but the active row still holds "
-                                f"{typed} (typed, not scored). Delete it first: Backspace {len(typed)} times.")
-                continue
-            board = self._board or getattr(self, "_seen_board", None) or []
-            if kind == "type" and board:
-                ok, why = wordplay_check(act.get("text"), board)
-                if not ok:
-                    log.info(f"Operator: guess {act.get('text')!r} does not fit the board ({why}) -- not typed")
-                    history.append(f"you were about to type {str(act.get('text'))!r}, but it does not fit what the "
-                                   f"board has shown: {why}. Choose a word that fits ALL of it.")
-                    continue
             if kind == "done":
                 return self._end(True, act.get("say") or act.get("see") or "done", steps, history, notes)
             if kind == "stuck":
@@ -759,14 +723,6 @@ class Operator:
             return None
 
     def _in_game(self, goal, tobs):
-        if self._seen_board or self._board:
-            return True
-        try:
-            from core import wordplay
-            if tobs and wordplay.parse_board(tobs.get("texts") or []):
-                return True
-        except Exception:
-            pass
         try:
             import game_play
             return bool(game_play.prompt_block())
@@ -994,29 +950,17 @@ class Operator:
 
     # ---- notes kept across steps; thinking harder when a step did not work -------------------------
     def _keep(self, act):
-        seen = board_from_report(act.get("board"))
-        if seen:
-            self._seen_board = seen               # the eyes' own reading, for boards with no text labels
         facts = [str(f)[:200] for f in (act.get("facts") or []) if str(f).strip()][:25]
         if facts:
             self.ledger["facts"] = facts
         self.ledger["check"] = str(act.get("expect") or "")[:200]
 
     def _extra(self, history, obs, goal, notes):
-        """What goes into this look besides the screen: what the board of a word game has established, and
-        -- after a step that did not work -- advice from thinking it over (the planner, with the eyes' own
-        fresh report of the screen, never a plan made without looking)."""
-        from core import wordplay
-        self._board = wordplay.parse_board(obs.get("texts") or []) if obs else []
-        self._typed = wordplay.pending(obs.get("texts") or []) if obs else ""
+        """What goes into this look besides the screen: the person's constraints, the review after a step
+        that did not work, and advice from thinking it over (the planner, with the eyes' own fresh report of
+        the screen, never a plan made without looking). What a task has established so far is in the notes
+        the model keeps itself ("facts"), for any app -- no game or app is known in advance."""
         parts = []
-        if self._board:
-            parts.append("KNOWN FROM THE BOARD (read from its tiles): " + wordplay.summary(self._board))
-        elif getattr(self, "_seen_board", None):
-            parts.append("KNOWN FROM THE BOARD (as you read its colours last look): "
-                         + wordplay.summary(self._seen_board))
-        if self._typed:
-            parts.append(wordplay.pending_note(self._typed))
         if notes:
             for n in notes:
                 nl = n.lower()
@@ -1227,9 +1171,6 @@ class Operator:
         return out
 
 
-_COLOUR = {"g": "correct", "y": "present", "b": "absent", "x": "absent", "-": "absent", ".": "absent"}
-
-
 def _spot_changed(before, after, where, radius=30, threshold=6.0):
     """Did the picture change around the click point? None when it cannot be told (no pictures)."""
     try:
@@ -1261,32 +1202,6 @@ def _near(a, b, within=40):
         return False
 
 
-def board_from_report(rows):
-    """The eyes' "board": [["CRANE", "bbygb"], ...] -> [(WORD, [state...])], or [] when unusable.
-    Live Wordle 2026-10-28 on a site whose tiles have no labels: SLATE was guessed after CRANE came back all
-    grey -- nothing checked guesses against the colours."""
-    out = []
-    for row in rows if isinstance(rows, list) else []:
-        if not (isinstance(row, (list, tuple)) and len(row) == 2):
-            continue
-        word = re.sub(r"[^A-Za-z]", "", str(row[0])).upper()
-        cols = re.sub(r"[^a-z.\-]", "", str(row[1]).lower())
-        if len(word) < 4 or len(word) != len(cols) or any(c not in _COLOUR for c in cols):
-            continue
-        out.append((word, [_COLOUR[c] for c in cols]))
-    if out and len({len(w) for w, _ in out}) != 1:
-        return []
-    return out
-
-
-def wordplay_check(text, board):
-    from core import wordplay
-    w = str(text or "").strip()
-    if not board or not w.isalpha() or len(w) != len(board[0][0]):
-        return True, ""
-    return wordplay.check(w, board)
-
-
 def _mark_number(v):
     """8, "8", [8], "[8]", "#8" -> 8 (models write the box number in all of these; 21:40 on the PC: [8])."""
     if isinstance(v, (list, tuple)):
@@ -1304,13 +1219,13 @@ def _looks_secret(text, goal, notes):
 
 
 def _brief(act):
-    bits = [f"{k}={act[k]!r}" for k in ("mark", "square", "cell", "find", "find_image", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
+    bits = [f"{k}={act[k]!r}" for k in ("mark", "cell", "find", "find_image", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
     return " ".join(bits)[:120]
 
 
 def _where_named(act):
     """The target an action names for core/locate.py to find, or "" (a numbered box or a point instead)."""
-    for k in ("square", "find", "find_image", "cell", "control"):
+    for k in ("find", "find_image", "cell", "control"):
         if act.get(k) not in (None, "", [], {}):
             return f"{k} {str(act[k])[:60]!r}"
     return ""
@@ -1401,22 +1316,13 @@ def observe_screen(crop=None):
     except Exception:
         log.exception("Operator: grid not drawn")
         grid = None
-    # A board drawn on a canvas: its squares named a1..h8 from the pixels (core/locate.py), so the model
-    # says "square": "e2" and the click lands in its middle (chess, 2026-12-15: ~9 in 10 point-clicks
-    # landed on empty squares). dpi: click pixels per screen pixel (1.0 in Eva's DPI-aware process).
-    squares, pieces, dpi = None, {}, 1.0
+    # dpi: click pixels per screen pixel (1.0 in Eva's DPI-aware process; less in one that is not)
+    dpi = 1.0
     try:
         from core import locate
         dpi = locate.dpi_factor(img.width, img.height) if not crop else 1.0
-        board = locate.find_board(plain)
-        if board:
-            bx, by, bl = board
-            squares = {n: (int(round(origin[0] + x)), int(round(origin[1] + y)))
-                       for n, (x, y) in locate.board_squares(board).items()}
-            pieces = locate.occupancy(plain, board)
-            shown = locate.draw_board(shown, (bx * scale, by * scale, bl * scale))
     except Exception:
-        log.exception("Operator: board detection failed")
+        log.exception("Operator: display scaling not read")
     marked = draw_marks(shown, marks, origin, scale)
     fp = getattr(vision._tls, "fp", None)
     rect = None
@@ -1429,7 +1335,7 @@ def observe_screen(crop=None):
     return {"b64": vision._encode(marked), "dims": marked.size, "scale": scale, "origin": origin, "marks": marks,
             "title": fg.get("title") or "", "window": int(h) if h else None, "fp": fp, "rect": rect,
             "texts": texts, "grid": grid.as_dict() if grid else None, "image": plain, "image_origin": origin,
-            "all_marks": all_marks, "squares": squares, "pieces": pieces, "dpi": dpi}
+            "all_marks": all_marks, "dpi": dpi}
 
 
 def capture_screen():

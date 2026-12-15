@@ -1,8 +1,7 @@
-"""Continuous activities: repeat-until loops, turn-based games, real-time play
-(activities.py, loops.py, games.py, reflex.py). Each tool STARTS something
+"""Continuous activities: repeat-until loops and reflexes
+(activities.py, loops.py, reflex.py). Each tool STARTS something
 that then runs on its own; the result arrives later and is said aloud."""
 import activities as act
-import games
 import loops
 import perception
 import reflex
@@ -48,24 +47,6 @@ def start_repeating(action, window_handle=None, direction="down", amount=3, keys
     _focus(window_handle)
     job = loops.LoopActivity(a, every=every, until=until, until_value=until_value or None,
                              window=window_handle, max_seconds=int(float(max_minutes or 10) * 60))
-    return act.manager().start(job)
-
-
-def play_game(game, window_handle=None, left=None, top=None, right=None, bottom=None, i_go_first=None,
-              key="", max_minutes=15):
-    area = _area(window_handle, left, top, right, bottom)
-    if not area:
-        return {"ok": False, "error": "give the game's window_handle (or its area: left, top, right, bottom)"}
-    _focus(window_handle)
-    secs = int(float(max_minutes or 15) * 60)
-    if game in games.GameActivity.GAMES:
-        job = games.GameActivity(game, area, window=window_handle, first=i_go_first, max_seconds=secs)
-    elif game == "flappy_bird":
-        job = reflex.FlappyActivity(area, window=window_handle, max_seconds=secs, key=key or "space")
-    elif game == "runner":
-        job = reflex.RunnerActivity(area, window=window_handle, max_seconds=secs, jump=key or "space")
-    else:
-        return {"ok": False, "error": f"I cannot play {game!r} yet"}
     return act.manager().start(job)
 
 
@@ -121,20 +102,6 @@ register("start_repeating", "Keep doing one thing over and over ON ITS OWN until
           "max_minutes": NUM("Safety limit. Default 10.")}, ["action"],
          surface=S.SCREEN, effect=E.INTERACT, fn=start_repeating, verb="scroll", embodied=False,
          describe=lambda a: f"Starting to repeat: {a.get('action')}")
-register("play_game", "Play a game on screen BY YOURSELF until it is over: tictactoe, connect_four, 2048 (turn by "
-         "turn: the board is read from the screen and every move is computed exactly -- do not choose moves "
-         "yourself), flappy_bird and runner (Chrome's dinosaur and similar: played in real time, many decisions "
-         "a second). Works in any program or browser: give the window (or the game's area on screen). Returns "
-         "at once; the result (won, lost, score) is said automatically when the game ends. For a game against "
-         "the person, they make their moves on the same board and she waits for each.",
-         {"game": STR(enum=["tictactoe", "connect_four", "2048", "flappy_bird", "runner"]), "window_handle": HANDLE,
-          "left": INT(), "top": INT(), "right": INT(), "bottom": INT(),
-          "i_go_first": BOOL("Turn-based: true if you move first, false if the opponent does. Default: worked out "
-                             "from the board."),
-          "key": STR("Real-time: the key that flaps / jumps. Default space."),
-          "max_minutes": NUM("Safety limit. Default 15.")}, ["game"],
-         surface=S.SCREEN, effect=E.INTERACT, fn=play_game, verb="work", embodied=False,
-         describe=lambda a: f"Playing {a.get('game', 'a game')}")
 register("react_when", "Watch an area of the screen and react the instant something happens, on your own, many "
          "times a second: when the picture changes (trigger=change), when a colour appears (colour), when words "
          "appear (text) -> press a key or click. For reaction tests, 'press space when it turns green', 'click "
@@ -152,7 +119,7 @@ register("adjust_activity", "Change the running repeat while it runs: faster, sl
          "scroll direction or amount ('faster', 'go up now').",
          {"faster": BOOL(), "slower": BOOL(), "every": NUM(), "direction": STR(enum=["up", "down", "left", "right"]),
           "amount": INT()}, surface=S.SCREEN, effect=E.INTERACT, fn=adjust_activity, verb="none", embodied=False)
-register("stop_activity", "Stop the running repeat, game or reaction.",
+register("stop_activity", "Stop the running repeat or reaction.",
          surface=S.SCREEN, effect=E.INTERACT, fn=stop_activity, verb="none", embodied=False)
-register("activity_status", "What is running on its own right now (a repeat, a game), how far it got, or how the "
+register("activity_status", "What is running on its own right now (a repeat, a reaction), how far it got, or how the "
          "last one ended.", surface=S.SCREEN, effect=E.OBSERVE, fn=activity_status, verb="look", embodied=False)

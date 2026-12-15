@@ -65,7 +65,7 @@ GROUPS = {
                  ("schedule_task", "list_scheduled", "cancel_scheduled", "resume_scheduled", "start_repeating",
                   "react_when", "my_routines", "forget_routine", "list_background_jobs", "focus_start", "focus_end")),
     "games": ("playing games with the person",
-              ("play_game", "start_game", "end_game", "game_rules", "game_note", "save_game_rules")),
+              ("start_game", "end_game", "game_rules", "game_note", "save_game_rules")),
     "body": ("your avatar's body: animations, sitting, walking, going home, what you are doing",
              ("play_animation", "stop_animation", "sit_down", "stand_up", "walk_to_screen", "go_home",
               "sit_on_window", "activity_status", "adjust_activity")),

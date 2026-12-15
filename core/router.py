@@ -71,7 +71,7 @@ def choose(goal, text_obs, history, *, notes_changed=False, game=False, zoom_pen
     text_obs       the text view of the screen now (None when it could not be read)
     history        the steps so far, each with what it changed (the operator's own lines)
     notes_changed  the person said something since the last call
-    game           a word or board game is in progress (its checks live in the vision loop)
+    game           a game whose rules card is in use (game_play.py) -- read from the picture
     zoom_pending   the model asked to look closer at an area
     text_misses    text rounds in a row that did not move the job on
     first_round    no action taken yet in this job

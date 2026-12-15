@@ -1,7 +1,7 @@
 """Eva -- fast eyes and hands for continuous activity.
 
 Everything that has to keep up with the screen in real time lives here, so
-the loops (loops.py), games (games.py) and reflexes (reflex.py) share one
+the loops (loops.py) and reflexes (reflex.py) share one
 implementation:
 
   Grabber(region)   frames of a screen region as numpy BGR arrays. dxcam

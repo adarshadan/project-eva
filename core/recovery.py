@@ -28,7 +28,7 @@ def action_key(act):
         m = int(str(m).strip("[] ")) if m not in (None, "") else None
     except ValueError:
         m = None
-    where = str(act.get("square") or act.get("cell") or act.get("find") or act.get("find_image") or "").lower()
+    where = str(act.get("cell") or act.get("find") or act.get("find_image") or "").lower()
     if not where and isinstance(act.get("point"), (list, tuple)) and len(act["point"]) == 2:
         try:
             where = f"{round(float(act['point'][0]) / 20)},{round(float(act['point'][1]) / 20)}"  # ~same spot
@@ -92,17 +92,17 @@ def diagnose(act, result, before, after):
             tries.append("or press tab until the field is focused, then type")
             return Diagnosis("the keyboard focus was not in the field, so the text went elsewhere", tries)
     if kind in ("click", "double_click", "right_click") and (result or {}).get("missed") \
-            and (act.get("square") or act.get("cell") or act.get("point")):
-        # chess, 2026-12-15: ~9 in 10 clicks landed on empty squares and nothing noticed
-        spot = (f"square {act['square']}" if act.get("square") else
-                f"cell {act['cell']}" if act.get("cell") else "that point")
+            and (act.get("cell") or act.get("point") or act.get("find") or act.get("find_image")):
+        # a canvas, 2026-12-15: ~9 in 10 clicks landed where nothing was, and nothing noticed
+        spot = (f"cell {act['cell']}" if act.get("cell") else
+                f"'{act.get('find') or act.get('find_image')}'" if act.get("find") or act.get("find_image")
+                else "that point")
         tries = []
-        if act.get("square"):
-            tries += ["to move a piece: click the PIECE's own square first (it gets highlighted), then the target",
-                      "a piece selected and the move refused means it is not a legal move: choose another"]
-        else:
-            tries.append("name a board square or a grid cell instead of a point: those land exactly")
-        tries += ["zoom to see what is really there", "or use the keyboard if the page takes keys"]
+        if act.get("point"):
+            tries.append("name a grid cell (or the words on it) instead of a point: those land exactly")
+        tries += ["if the app needs one thing chosen before another (select, then act), choose the first thing "
+                  "first; if it refused, that action is not allowed there: choose another",
+                  "zoom to see what is really there", "or use the keyboard if the window takes keys"]
         why = (f"the click on {spot} changed nothing there" +
                (" (only something elsewhere changed -- a message, not the thing clicked)"
                 if result.get("elsewhere") else "") + ": an empty spot, or not where the target is")

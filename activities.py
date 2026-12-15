@@ -7,8 +7,7 @@ only STARTS an activity and is told how it ended; a local thread does the
 work at whatever pace it needs:
 
   loops.py   repeat an action until a condition (scroll to the end of the page)
-  games.py   turn-based games: read the board, solve, move, wait for the reply
-  reflex.py  real-time games and reactions: 30-60 decisions a second
+  reflex.py  real-time reactions: 30-60 decisions a second
 
 One activity at a time. Every one can be stopped at once -- "stop" (the
 runtime's stop hooks), the ring menu, or the hotkey -- ends after

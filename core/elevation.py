@@ -30,7 +30,7 @@ BLOCKED_BY_UIPI = {
     "close_window", "click_coords", "right_click_coords", "double_click_coords", "drag_and_drop", "scroll",
     "click_element", "type_into_element", "act_on_element", "ui_navigate", "ui_tree", "read_window_text",
     "type_text", "send_hotkey", "navigate_browser", "switch_browser_tab",
-    "start_repeating", "play_game", "react_when",
+    "start_repeating", "react_when",
 }
 
 _self = {"elevated": None}

@@ -1562,31 +1562,6 @@ def she_operates_the_computer_like_a_person():
                     lambda p_, obs: '{"action": "done", "say": "ok"}', sleep=lambda s_: None,
                     plan=lambda p_, hard: thought2.append(p_) or "{}")
     assert o.run("x")["ok"] and not thought2
-    # -- word games: what the board has said is kept, and a guess it rules out is not typed ----------------
-    from core import wordplay as wp
-    board_rows = ["1st letter, C, absent | 2nd letter, R, present in another position | 3rd letter, A, correct | "
-                  "4th letter, N, absent | 5th letter, E, absent",
-                  "1st letter, S, absent | 2nd letter, T, absent | 3rd letter, A, correct | 4th letter, R, correct | "
-                  "5th letter, T, absent"]
-    board = wp.parse_board(board_rows)
-    assert [w for w, _ in board] == ["CRANE", "START"], board
-    k = wp.known(board)
-    assert k["green"] == {2: "A", 3: "R"} and "C" in k["out"] and "T" in k["out"] and "R" not in k["out"], k
-    assert "__AR_" in wp.summary(board) and "Not in the word" in wp.summary(board)
-    assert wp.check("DIARY", board) == (True, "")
-    assert not wp.check("SHARD", board)[0] and not wp.check("CRANE", board)[0] and not wp.check("BEARD", board)[0]
-    assert wp.planned_word("type 'DIARY' and press Enter", 5) == "DIARY"
-    guesses = ['{"see": "board", "action": "type", "text": "BEARD", "enter": true}',
-               '{"see": "board", "action": "type", "text": "DIARY", "enter": true}',
-               '{"see": "board", "action": "stuck", "say": "end of test"}']
-    asked, typed = [], []
-    o = op.Operator(lambda t, a: typed.append((t, a)) or {"ok": True},
-                    lambda crop=None: {"b64": "x", "dims": (1000, 600), "marks": [], "title": "Wordle", "window": 77,
-                                       "fp": str(len(typed)), "scale": 1.0, "origin": (0, 0), "texts": board_rows},
-                    lambda p_, obs: asked.append(p_) or guesses.pop(0), sleep=lambda s_: None)
-    o.run("play today's Wordle")
-    assert "KNOWN FROM THE BOARD" in asked[0] and "does not fit" in asked[1], asked[1][-400:]
-    assert [a["text"] for t, a in typed if t == "type_text"] == ["DIARY"], typed
     rows = op.text_rows([{"name": "C absent", "rect": [10, 100, 40, 130]}, {"name": "A correct", "rect": [50, 101, 80, 131]},
                          {"name": "Row 2", "rect": [10, 150, 40, 180]}])
     assert rows == ["C absent | A correct", "Row 2"], rows
@@ -1664,7 +1639,7 @@ def she_checks_her_work_and_uses_tools_by_reason():
     tb.new_turn()
     assert "games" not in tb.opened(), "a state-opened group lasts while the state does"
     idx = toolbox.index(registry.names())
-    assert "use_tools" in idx and "minimize_window" in idx and "play_game" in idx
+    assert "use_tools" in idx and "minimize_window" in idx and "react_when" in idx
 
     # ---- in a turn: she opens a group, the next call carries it; a closed-group call still runs ----
     ran = []
@@ -1755,13 +1730,6 @@ def she_checks_her_work_and_uses_tools_by_reason():
     eva, _ = _agent_with(script, {"click_coords": lambda x, y, **k: {"ok": True, "verified": True}})
     eva.handle("click five times", "text")
     assert not any("HAND IT OVER" in str(m["content"]) for m in eva.messages if m["role"] == "user")
-    # a typed but unscored row is seen, and nothing is typed on top of it (live Wordle 2026-10-28: QCRAN)
-    from core import wordplay
-    rows = ["1st letter, Q [image] | 2nd letter, C [image] | 3rd letter, R [image] | 4th letter, A [image] | "
-            "5th letter, N [image]", "1st letter, empty [image] | 2nd letter, empty [image]"]
-    assert wordplay.pending(rows) == "QCRAN" and "Backspace 5 times" in wordplay.pending_note("QCRAN")
-    assert wordplay.pending(["1st letter, C, absent | 2nd letter, R, present"]) == "", "scored tiles are not pending"
-    assert wordplay.parse_board(rows) == [], "an unscored row is not a guess"
     from core import operator as _op
     pressed = []
     o = _op.Operator(lambda n, a: pressed.append((n, a)) or {"ok": True}, lambda: None, lambda p, o: "",
@@ -1770,10 +1738,6 @@ def she_checks_her_work_and_uses_tools_by_reason():
     what, r = o._act({"action": "key", "keys": "backspace", "times": 5}, {"rect": (0, 0, 100, 100)})
     assert what == "press backspace x5" and len([p for p in pressed if p[0] == "send_hotkey"]) == 5, (what, pressed)
     assert _op._near([415, 320], [427, 335]) and not _op._near([415, 320], [700, 320]), "nearby clicks are one spot"
-    seen = _op.board_from_report([["CRANE", "bbbbb"], ["doubt", "bybyb"]])
-    assert seen == [("CRANE", ["absent"] * 5), ("DOUBT", ["absent", "present", "absent", "present", "absent"])]
-    assert _op.board_from_report([["CRANE", "bbb"]]) == [] and _op.board_from_report("x") == []
-    assert not _op.wordplay_check("SLATE", seen)[0], "after CRANE all grey, SLATE (A and E) does not fit"
     # the operator looks with thinking on (vision trial 2026-10-28: 6/6 boards vs 0/6 with it off)
     import vision
     seen_kw = {}
@@ -5325,8 +5289,8 @@ def the_video_crash_root_cause_is_fixed():
 
 
 def continuous_activities_play_and_stop():
-    """2026-10-11: "keep scrolling until I tell you to stop", Flappy Bird,
-    tic-tac-toe -- continuous work runs on its own, not one model call a step."""
+    """2026-10-11: "keep scrolling until I tell you to stop" -- continuous work runs on its own, not one
+    model call a step. No game or app is built in (2026-12-15): what to react to is given when it starts."""
     import random as _r
     import time as _t
     try:
@@ -5334,100 +5298,7 @@ def continuous_activities_play_and_stop():
         import cv2
     except ImportError:
         raise AssertionError("numpy and opencv-python are required (requirements.txt)")
-    import games, loops, reflex, activities as A
-
-    # -- solvers: tic-tac-toe is perfect, Connect Four beats a random player, 2048 slides right
-    rng = _r.Random(1)
-    for g in range(150):
-        cells, me_first = [""] * 9, g % 2 == 0
-        turn = "M" if me_first else "T"
-        while not games.ttt_winner(tuple(cells)):
-            if turn == "M":
-                cells[games.ttt_best(tuple(cells), "M")] = "M"
-            else:
-                cells[rng.choice([i for i in range(9) if not cells[i]])] = "T"
-            turn = "T" if turn == "M" else "M"
-        assert games.ttt_winner(tuple(cells)) != "T", f"lost a game of tic-tac-toe: {cells}"
-    wins = 0
-    for g in range(8):
-        b = [[""] * 7 for _ in range(6)]
-        turn = "M" if g % 2 == 0 else "T"
-        while not games.c4_winner(b):
-            col = games.c4_best(b, "M", "T", depth=4) if turn == "M" else rng.choice([c for c in range(7) if not b[0][c]])
-            b, _ = games.c4_drop(b, col, turn)
-            turn = "T" if turn == "M" else "M"
-        wins += games.c4_winner(b) == "M"
-    assert wins >= 7, f"Connect Four: won only {wins}/8 against random moves"
-    assert games.g2048_move([[2, 2, 4, 0], [0, 0, 0, 0], [4, 0, 4, 8], [0, 0, 0, 0]], "left")[0][0] == [4, 4, 0, 0]
-    assert games.g2048_move([[2, 2, 2, 2]] + [[0] * 4] * 3, "right")[0][0] == [0, 0, 4, 4]
-    assert games.g2048_best([[2, 4, 8, 16], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 2]]) in ("left", "up", "right", "down")
-
-    # -- reading boards from pictures, in different styles
-    for style in range(3):
-        img = np.full((420, 420, 3), (250, 250, 250) if style != 1 else (30, 30, 40), np.uint8)
-        ink = (40, 40, 40) if style != 1 else (230, 230, 230)
-        for k in (140, 280):
-            cv2.line(img, (k, 10), (k, 410), ink, 5 + style)
-            cv2.line(img, (10, k), (410, k), ink, 5 + style)
-        marks = {0: "X", 4: "O", 8: "X", 5: "O"}
-        for i, m in marks.items():
-            cx, cy = 70 + 140 * (i % 3), 70 + 140 * (i // 3)
-            col = (60, 60, 200) if m == "X" else (200, 90, 40)
-            if m == "X":
-                cv2.line(img, (cx - 35, cy - 35), (cx + 35, cy + 35), col, 9)
-                cv2.line(img, (cx - 35, cy + 35), (cx + 35, cy - 35), col, 9)
-            else:
-                cv2.circle(img, (cx, cy), 36, col, 8)
-        st = games.read_tictactoe(img)
-        assert st, f"style {style}: no board found"
-        got = {i: c for i, c in enumerate(c for row in st["board"] for c in row) if c}
-        assert got == marks, f"style {style}: read {got}"
-        assert abs(st["centres"][1][1][0] - 210) < 12 and abs(st["centres"][2][0][1] - 350) < 12
-    img = np.full((480, 560, 3), (198, 91, 30), np.uint8)          # blue board, white holes
-    for r in range(6):
-        for c in range(7):
-            col = (255, 255, 255)
-            if (r, c) in ((5, 3), (4, 3)):
-                col = (60, 76, 231)
-            if (r, c) == (5, 4):
-                col = (15, 196, 241)
-            cv2.circle(img, (c * 80 + 40, r * 80 + 40), 32, col, -1)
-    st = games.read_connect_four(img)
-    assert st, "no Connect Four board found"
-    filled = {(r, c): v for r, row in enumerate(st["board"]) for c, v in enumerate(row) if v}
-    assert set(filled) == {(5, 3), (4, 3), (5, 4)}, filled
-    assert filled[(5, 3)] == filled[(4, 3)] != filled[(5, 4)]
-    img = np.full((520, 520, 3), (239, 248, 250), np.uint8)
-    cv2.rectangle(img, (40, 40), (480, 480), games.BOARD_COLOUR, -1)
-    vals = [[2, 0, 4, 8], [0, 16, 0, 0], [32, 0, 64, 0], [128, 0, 0, 2048]]
-    gap = 440 * 0.03
-    cell = (440 - 5 * gap) / 4
-    for r in range(4):
-        for c in range(4):
-            x0 = int(40 + gap + c * (cell + gap)); y0 = int(40 + gap + r * (cell + gap))
-            cv2.rectangle(img, (x0, y0), (int(x0 + cell), int(y0 + cell)), games.TILE_COLOURS[vals[r][c]], -1)
-            if vals[r][c]:
-                cv2.putText(img, str(vals[r][c]), (x0 + 10, y0 + int(cell * 0.6)), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
-                            (101, 110, 119), 2)
-    st = games.read_2048(img)
-    assert st and st["board"] == vals, st and st["board"]
-
-    # -- real-time perception on drawn frames
-    f = np.full((600, 400, 3), (206, 197, 112), np.uint8)               # sky
-    cv2.rectangle(f, (220, 0), (280, 200), (46, 191, 115), -1)           # top pipe
-    cv2.rectangle(f, (220, 350), (280, 572), (46, 191, 115), -1)         # bottom pipe
-    cv2.rectangle(f, (0, 572), (400, 600), (149, 216, 222), -1)          # ground
-    cv2.circle(f, (80, 300), 12, (29, 213, 247), -1)                     # bird
-    pipes = reflex.find_pipes(f)
-    assert len(pipes) == 1 and abs(pipes[0][2] - 200) < 6 and abs(pipes[0][3] - 350) < 8, pipes
-    bird = reflex.find_bird(f, pipes)
-    assert bird and abs(bird[0] - 80) < 3 and abs(bird[1] - 300) < 3, bird
-    f = np.full((200, 700, 3), 255, np.uint8)
-    cv2.rectangle(f, (0, 170), (700, 171), (85, 85, 85), -1)
-    cv2.rectangle(f, (60, 126), (90, 170), (83, 83, 83), -1)
-    cv2.rectangle(f, (300, 135), (320, 170), (83, 83, 83), -1)
-    lay = reflex.runner_layout(f)
-    assert lay and abs(lay[0] - 171) <= 2 and lay[1][0] == 60, lay and lay[:2]
+    import loops, reflex, activities as A
 
     # -- the loop runner: counts, ends at the end of a page, refuses dangerous keys
     class FakeHands:
@@ -5488,9 +5359,11 @@ def continuous_activities_play_and_stop():
     # the tools are declared, and the model is told to use them
     from core import registry, prompt
     import core.toolset  # noqa: F401
-    for n in ("start_repeating", "play_game", "react_when", "adjust_activity", "stop_activity", "activity_status"):
+    for n in ("start_repeating", "react_when", "adjust_activity", "stop_activity", "activity_status"):
         assert registry.get(n) is not None, n
-    assert "ANYTHING CONTINUOUS" in prompt.SYSTEM_PROMPT and "play_game" in prompt.SYSTEM_PROMPT
+    assert "ANYTHING CONTINUOUS" in prompt.SYSTEM_PROMPT and registry.get("play_game") is None
+    assert not any(os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), f))
+                   for f in ("games.py", os.path.join("core", "wordplay.py"))), "no game is built in"
     here = os.path.dirname(os.path.abspath(__file__))
     main_src = _source("main")
     assert '_activities.manager().stop("stop")' in main_src and "HOTKEY_STOP" in main_src
