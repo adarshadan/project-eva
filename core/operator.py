@@ -476,6 +476,19 @@ def expected_seen(expect, obs):
     return sum(1 for w in words if w in blob) / len(words) >= 0.6
 
 
+_INPUT_ROLES = ("field", "combo box", "document", "spinner", "edit", "text field", "search box")
+# keys that select, copy or move the caret: nothing a control list shows changes. Arrow keys are NOT here: in
+# a game or a list they move something, and one that moved nothing is a real "did nothing".
+_QUIET_KEYS = re.compile(r"(ctrl\+(a|c|insert|home|end)|(shift\+)?(home|end|tab)|shift\+ctrl\+(home|end)"
+                         r"|ctrl\+shift\+(home|end))")
+
+
+def _input_target(act, obs):
+    n = _mark_number(act.get("mark"))
+    m = next((m for m in (obs or {}).get("marks") or [] if m.get("n") == n), None) if n is not None else None
+    return bool(m and str(m.get("role") or "").lower() in _INPUT_ROLES)
+
+
 def local_check(act, before, after):
     """After one action, from the control lists alone (no picture, no model):
     ("confirmed" | "changed" | "unchanged" | "unknown", words for the history)."""
@@ -491,6 +504,13 @@ def local_check(act, before, after):
     if act["action"] in ("type", "wait"):
         # a field's text is often not in the control list; typing is checked by what follows
         return "unknown", "done (a field's text is not shown in the control list)"
+    if act["action"] == "click" and _input_target(act, before):
+        # clicking into a field only moves the caret there, which a control list does not show (desktop
+        # scenario 2026-12-15: a click into a Save As dialog's File name box was failed, the no-repeat rule then
+        # forbade it, and the job went to the eyes); the typing that follows is the check
+        return "unknown", "the caret is in that field now (not shown in the control list): type next"
+    if act["action"] == "key" and _QUIET_KEYS.fullmatch(str(act.get("keys") or "").strip().lower().replace(" ", "")):
+        return "unknown", "done (selecting, copying or moving the caret does not show in the control list)"
     if act["action"] == "scroll":
         # the list holds positions: a scroll that moved anything changes it (laptop chess run 2026-12-15:
         # scrolls that moved nothing were never counted, so she scrolled on instead of trying something else)

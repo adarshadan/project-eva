@@ -515,3 +515,31 @@ def test_an_on_screen_delete_is_still_a_click_when_nothing_was_typed():
     assert op.erase_by_key({"action": "click", "mark": 3}, screen("Files", marks, window=5), 100) is None   # other window
     assert op.erase_by_key({"action": "click", "mark": 1}, screen("Files", marks), 100) is None              # not an erase key
     assert op.erase_by_key({"action": "click", "mark": 3}, screen("Files", marks), 100)["keys"] == "backspace"
+
+
+def test_clicking_into_a_field_or_selecting_its_text_is_not_a_failure():
+    # any app's file dialog: the caret moving into "File name" and Ctrl+A change nothing a control list shows
+    dlg = screen("Save As", [mark(1, "combo box", "File name:", 300, 500), mark(2, "button", "Save", 600, 560)] + FORM[2:])
+    assert op.local_check({"action": "click", "mark": 1}, dlg, dlg)[0] == "unknown"
+    assert op.local_check({"action": "key", "keys": "ctrl+a"}, dlg, dlg)[0] == "unknown"
+    assert op.local_check({"action": "key", "keys": "Shift + Tab"}, dlg, dlg)[0] == "unknown"
+    assert op.local_check({"action": "click", "mark": 2}, dlg, dlg)[0] == "unchanged"      # a button still must react
+    assert op.local_check({"action": "key", "keys": "left"}, dlg, dlg)[0] == "unchanged"   # an arrow that moved nothing
+
+
+def test_a_save_as_dialog_is_filled_without_false_failures():
+    dlg = [mark(1, "combo box", "File name:", 300, 500), mark(2, "button", "Save", 600, 560)] + FORM[2:]
+
+    def saves(pc, tool, args):
+        if tool == "click_element" or tool == "click_coords":
+            if "Save" in str(args) and "File name" not in str(args):
+                pc.screens.append(screen("saved.txt - Editor", FORM))
+                pc.i = len(pc.screens) - 1
+    pc = FakePC([screen("Save As", dlg)], on_action=saves)
+    model = FakeModel([{"actions": [{"action": "click", "mark": 1}, {"action": "key", "keys": "ctrl+a"},
+                                    {"action": "type", "mark": 1, "text": "C:\\\\x\\\\saved.txt"},
+                                    {"action": "click", "mark": 2}]},
+                       {"action": "done", "say": "saved"}])
+    o = make(pc, model)
+    out = o.run("save the file as saved.txt")
+    assert out["ok"] and not o._failures and len(model.asked) == 2
