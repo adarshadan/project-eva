@@ -27,6 +27,7 @@ checks drive it with a scripted model and a fake screen.
 """
 import json
 import re
+import os
 import time
 
 from logger import get_logger
@@ -34,7 +35,8 @@ from logger import get_logger
 log = get_logger(__name__)
 
 MAX_STEPS = 25
-MAX_MARKS = 70
+MAX_MARKS = 100          # vision route: boxes drawn on the picture (70 cut a chess board off at rank 2)
+MAX_MARKS_TEXT = 150     # text route: a list costs no picture space (laptop chess run 2026-12-15)
 SETTLE_SECONDS = 0.7
 NO_CHANGE_LIMIT = 3
 SAME_ACTION_LIMIT = 3
@@ -157,6 +159,24 @@ def mark_list(marks, limit=MAX_MARKS):
     return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}'" for m in marks[:limit]) or "(no numbered controls)"
 
 
+def _grid_line(obs):
+    from core import locate
+    try:
+        return locate.grid_note(locate.Grid.from_dict(obs["grid"]))
+    except Exception:
+        return ""
+
+
+def _template_line():
+    """The known pictures find_image can look for (assets/templates/*.png), when there are any."""
+    from core import locate
+    try:
+        names = sorted(f[:-4] for f in os.listdir(locate.template_dir()) if f.lower().endswith(".png"))
+    except OSError:
+        return ""
+    return ("Known pictures the PC can find exactly (find_image): " + ", ".join(names[:40])) if names else ""
+
+
 # ---- what the model is asked ---------------------------------------------------------------------
 def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
     """SEE, THEN DO (2026-10-18 00:11: "she decides beforehand what she needs to do instead of seeing and
@@ -189,7 +209,9 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         + f"Your notes so far (correct them from the screen):\n{facts}\n"
         + (f"Text on screen, row by row:\n{texts}\n" if texts else "")
         + (f"{extra}\n" if extra else "")
-        + f"\nThe screenshot is {w}x{h}. Numbered pink boxes mark the controls you can use:\n{mark_list(obs.get('marks') or [])}\n\n"
+        + f"\nThe screenshot is {w}x{h}. Numbered pink boxes mark the controls you can use:\n{mark_list(obs.get('marks') or [])}\n"
+        + (_grid_line(obs) + "\n" if obs.get("grid") else "")
+        + (_template_line() + "\n" if _template_line() else "") + "\n"
         "First LOOK: what is on the screen now, and did your last step do what it was meant to? Then decide the "
         "ONE action that this screen calls for.\n"
         "Reply with ONLY one JSON object, no other text:\n"
@@ -198,7 +220,10 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         'goal -- in a game: every result so far>"], "expect": "<what the screen will show if THIS action works>", '
         '"action": "<one of: click, double_click, '
         'right_click, type, key, scroll, wait, zoom, open_url, open_app, done, ask_person, stuck>", "mark": <number '
-        'of the box, for click/type/scroll/zoom>, "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "point": [x, y] (0-1000 normalised, ONLY if no box fits), "text": '
+        'of the box, for click/type/scroll/zoom>, "box": [x0, y0, x1, y1] (0-1000, for zoom on an area), "find": "<words shown on the screen to press, when no box '
+        'fits: found and pressed exactly by the PC>", "cell": "<a grid cell such as D7 or D7.3, when no box and no words '
+        'fit>", "find_image": "<the name of a known picture, if a list of them is given>", "nth": <which one of several '
+        'matches of find_image, default 1>, "point": [x, y] (0-1000 normalised, ONLY if nothing else fits), "text": '
         '"<for type>", "enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+l, enter, esc, '
         'tab, backspace>", "times": <for key: how many presses, default 1>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for open_app, e.g. '
         'notepad>", "say": "<for done: what was achieved; for ask_person: the question; for stuck: why>", '
@@ -214,9 +239,11 @@ def prompt(goal, history, obs, notes=(), ledger=None, extra=""):
         "- zoom when the controls are small or crowded (calendar days, small icons, fine print, a list of "
         "near-identical items) or you cannot read a label: the next screenshot shows only that area, larger, "
         "with its boxes numbered. Then act on the right box.\n"
-        "- ONE action per reply. Use a numbered box when interacting with standard controls. For canvases, games, "
-        "maps, video players, or custom areas with no boxes, use 'point' [x, y] to click or interact directly with "
-        "the element. NEVER click an unrelated numbered box (like side ads, nav items, or headers) just because it has a number.\n"
+        "- ONE action per reply. Say WHAT to press and the PC finds WHERE, exactly: first choice a numbered box; "
+        "if none fits, \"find\" with the words written on or next to it; if it has no words (a square on a board, a "
+        "spot on a canvas or map), \"cell\" from the grid (a ninth of a cell, like D7.3, for small targets); a "
+        "'point' only if none of these fits. NEVER click an unrelated numbered box (like side ads, nav items, or "
+        "headers) just because it has a number.\n"
         "- Stay on the site the goal names; do not switch to a different site that looks similar.\n"
         "- USER CORRECTIONS ARE STRICT NEGATIVE AND POSITIVE CONSTRAINTS: If the person's feedback says to avoid "
         "something or focus somewhere, you must obey without exception.\n"
@@ -308,7 +335,7 @@ FINAL = ("done", "ask_person", "stuck", "look")
 BATCH_MAX = 5
 
 
-def text_marks(marks, limit=MAX_MARKS):
+def text_marks(marks, limit=MAX_MARKS_TEXT):
     return "\n".join(f"[{m['n']}] {m['role']} '{m['name']}' at {m['x']},{m['y']}" for m in marks[:limit]) \
         or "(no numbered controls)"
 
@@ -342,7 +369,8 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         '{"see": "<what is in front now, and whether the last steps worked>", "facts": ["<what you know that '
         'matters for the goal>"], "plan": ["<the steps still left after this list, short>"], "actions": [{"action": '
         '"<click | double_click | right_click | type | key | scroll | wait | open_url | open_app | done | '
-        'ask_person | stuck | look>", "mark": <control number, for click/type/scroll>, "text": "<for type>", '
+        'ask_person | stuck | look>", "mark": <control number, for click/type/scroll>, "find": "<words shown on screen to press when no listed '
+        'control has them: the PC finds them by reading the screen>", "text": "<for type>", '
         '"enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+s, enter, tab, esc>", '
         '"times": <for key>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for '
         'open_app>", "expect": "<a few words of a control or text that will be listed when this action worked, '
@@ -351,7 +379,8 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "Rules:\n"
         "- FIRST make sure the right app or site is in front: open_url or open_app if it is not. Never act in a "
         "window that has nothing to do with the goal.\n"
-        "- Use only the numbered controls above; never guess a position.\n"
+        "- Use the numbered controls above; for words on screen that no control lists, give \"find\" with those "
+        "words. Never guess a position.\n"
         "- look: you need to SEE the screen (a picture, a chart, a canvas or game, a control that is not "
         "listed). Give it alone; the next step shows you a screenshot.\n"
         "- done, ask_person, stuck and look stand ALONE in the list. done ONLY when the controls and text above "
@@ -384,7 +413,7 @@ def parse_actions(raw, batch_max=BATCH_MAX):
             act = "look"                      # a closer look needs the picture
         if act not in TEXT_ACTIONS:
             continue
-        it = {k: v for k, v in it.items() if k not in ("point", "box")}   # no pixels guessed from text
+        it = {k: v for k, v in it.items() if k not in ("point", "box", "cell")}   # no pixels or grid from text
         it["action"] = act
         if act in FINAL:
             if not out:
@@ -451,9 +480,13 @@ def local_check(act, before, after):
     if moved:
         return "changed", "the window changed" + (f", but '{expect[:60]}' is not listed -- not confirmed"
                                                   if expect else "")
-    if act["action"] in ("type", "wait", "scroll"):
+    if act["action"] in ("type", "wait"):
         # a field's text is often not in the control list; typing is checked by what follows
         return "unknown", "done (a field's text is not shown in the control list)"
+    if act["action"] == "scroll":
+        # the list holds positions: a scroll that moved anything changes it (laptop chess run 2026-12-15:
+        # scrolls that moved nothing were never counted, so she scrolled on instead of trying something else)
+        return "unchanged", "the scroll moved nothing (the end of the page, or the wrong place)"
     return "unchanged", "the window's controls did NOT change"
 
 
@@ -462,7 +495,7 @@ class Operator:
     def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None,
                  to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None, observe_text=None,
                  decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35,
-                 halt_when=None):
+                 halt_when=None, capture=None):
         """dispatch(tool, args) -> result     the agent's pipeline (gate, trace, card)
         observe() -> {"b64", "dims", "marks", "title", "fp", "window"}
         decide(prompt_text, obs) -> raw model text
@@ -474,7 +507,9 @@ class Operator:
                           no picture. With decide_text, steps go text-first (core/router.py chooses).
         decide_text(prompt_text, tier) -> raw model text; tier "fast" or "strong" (core/brain.py)
         halt_when(obs) -> a reason to stop here, or None: checked on every look before anything is done
-                          (the scenario suite stops at a payment page with it: payment_page)"""
+                          (the scenario suite stops at a payment page with it: payment_page)
+        capture() -> (PIL image, (left, top)) a plain screenshot, for finding words or pictures on the screen
+                          when the look had none (the text route)"""
         self.dispatch, self.observe, self.decide = dispatch, observe, decide
         self.wait_person = wait_person or (lambda q: None)
         self.should_stop = should_stop or (lambda: False)
@@ -491,6 +526,8 @@ class Operator:
         self._seen_board = []                  # a word game board as the eyes read its colours
         self.observe_text, self.decide_text = observe_text, decide_text
         self.halt_when = halt_when
+        self.capture = capture                 # capture() -> (plain screenshot, its top-left): for "find" on text
+        self._miss = ""
         self.batch_max = max(1, min(int(batch_max or BATCH_MAX), 8))
         self.router_on, self.min_marks, self.settle_text = router_on, min_marks, settle_text
         self._text_misses = 0                  # text rounds in a row that did not move the job on
@@ -604,7 +641,8 @@ class Operator:
                     continue
                 self.pinned = None                     # it is gone: work with what is in front now
             key = (kind, _mark_number(act.get("mark")), str(act.get("text") or act.get("keys") or act.get("url") or
-                                                          act.get("app") or ""), tuple(act.get("point") or ()))
+                                                          act.get("app") or ""), tuple(act.get("point") or ()),
+                   _where_named(act))
             repeats = repeats + 1 if key == last_key else 1
             last_key = key
             if repeats > SAME_ACTION_LIMIT:
@@ -793,7 +831,7 @@ class Operator:
                     break
                 self.pinned = None
             key = (kind, _mark_number(act.get("mark")), str(act.get("text") or act.get("keys") or act.get("url")
-                                                            or act.get("app") or ""))
+                                                            or act.get("app") or ""), _where_named(act))
             self._rep["n"] = self._rep["n"] + 1 if key == self._rep["key"] else 1
             self._rep["key"] = key
             if self._rep["n"] > SAME_ACTION_LIMIT and kind not in ("key", "wait"):
@@ -894,11 +932,27 @@ class Operator:
 
     # ---- one action ----------------------------------------------------------------------------
     def _target(self, act, obs):
+        """Where to act, best first: a numbered control (UI Automation's exact rectangle); words on the screen
+        (local OCR), a known picture (template matching), a grid cell or a control's name (core/locate.py);
+        only then a point the model guessed. self._miss says why a named target was not found."""
+        self._miss = ""
         marks = {m["n"]: m for m in obs.get("marks") or []}
         n = _mark_number(act.get("mark"))
         if n in marks:
             m = marks[n]
             return (m["x"], m["y"]), f"[{n}] {m['role']} '{m['name']}'"
+        if _where_named(act):
+            from core import locate
+            try:
+                where, label = locate.locate(act, obs, capture=self.capture)
+            except Exception as e:
+                log.exception("Operator: locating failed")
+                where, label = None, f"could not locate it ({str(e)[:80]})"
+            if where is not None:
+                return (int(where[0]), int(where[1])), label
+            self._miss = label
+            if not act.get("point"):
+                return None, ""
         p = act.get("point")
         if isinstance(p, (list, tuple)) and len(p) == 2:
             try:
@@ -911,6 +965,8 @@ class Operator:
     def _act(self, act, obs):
         kind = act["action"]
         where, label = self._target(act, obs)
+        if where is None and self._miss and kind in POINTED:
+            return (f"{kind} {_where_named(act)}", {"ok": False, "error": self._miss})
         window = obs.get("window")
         rect = obs.get("rect")
         if where is not None and rect and kind in POINTED and not (
@@ -1103,8 +1159,16 @@ def _looks_secret(text, goal, notes):
 
 
 def _brief(act):
-    bits = [f"{k}={act[k]!r}" for k in ("mark", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
+    bits = [f"{k}={act[k]!r}" for k in ("mark", "cell", "find", "find_image", "point", "text", "keys", "direction") if act.get(k) not in (None, "")]
     return " ".join(bits)[:120]
+
+
+def _where_named(act):
+    """The target an action names for core/locate.py to find, or "" (a numbered box or a point instead)."""
+    for k in ("find", "find_image", "cell", "control"):
+        if act.get(k) not in (None, "", [], {}):
+            return f"{k} {str(act[k])[:60]!r}"
+    return ""
 
 
 def _default_to_screen(point, obs):
@@ -1132,7 +1196,7 @@ def observe_screen(crop=None):
         fg = dc.get_foreground_app() or {}
     except Exception:
         pass
-    marks = []
+    marks, all_marks = [], []
     h = fg.get("handle")
     if not h or dc.is_own_window(int(h)):
         # Her own chat window is in front when the request was typed: the job is in the window
@@ -1144,8 +1208,10 @@ def observe_screen(crop=None):
             h = None
     if h and not dc.is_own_window(int(h)):
         try:
-            marks = marks_from_elements(structure.snapshot(int(h)), screen=(origin[0] + img.width,
-                                                                              origin[1] + img.height))
+            all_marks = marks_from_elements(structure.snapshot(int(h)), screen=(origin[0] + img.width,
+                                                                                  origin[1] + img.height),
+                                            limit=MAX_MARKS_TEXT)
+            marks = [dict(m) for m in all_marks[:MAX_MARKS]]
         except Exception:
             log.exception("Operator: structure unavailable")
     texts = []
@@ -1179,6 +1245,17 @@ def observe_screen(crop=None):
     elif shown.width > vision._MAX_W:
         scale = vision._MAX_W / shown.width
         shown = shown.resize((vision._MAX_W, int(shown.height * scale)))
+    plain = vision._mask_own_windows(img, origin)              # at screen scale: for finding words/pictures
+    grid = None
+    try:
+        import config
+        if getattr(config, "OPERATOR_GRID", True):
+            from core import locate
+            grid = locate.make_grid(shown.width, shown.height, origin=origin, scale=scale)
+            shown = locate.draw_grid(shown, grid)
+    except Exception:
+        log.exception("Operator: grid not drawn")
+        grid = None
     marked = draw_marks(shown, marks, origin, scale)
     fp = getattr(vision._tls, "fp", None)
     rect = None
@@ -1190,7 +1267,18 @@ def observe_screen(crop=None):
             rect = None
     return {"b64": vision._encode(marked), "dims": marked.size, "scale": scale, "origin": origin, "marks": marks,
             "title": fg.get("title") or "", "window": int(h) if h else None, "fp": fp, "rect": rect,
-            "texts": texts}
+            "texts": texts, "grid": grid.as_dict() if grid else None, "image": plain, "image_origin": origin,
+            "all_marks": all_marks}
+
+
+def capture_screen():
+    """A plain screenshot of the whole screen (her own windows masked) and its top-left, for finding words
+    or pictures when the look was text only."""
+    import vision
+    img, origin = vision._capture(None)
+    if img is None:
+        return None, (0, 0)
+    return vision._mask_own_windows(img, origin), origin
 
 
 def payment_page(obs):
@@ -1235,7 +1323,7 @@ def observe_text():
         screen = tuple(pyautogui.size())
     except Exception:
         pass
-    marks = marks_from_elements(els, screen=screen)
+    marks = marks_from_elements(els, screen=screen, limit=MAX_MARKS_TEXT)
     texts = text_rows(els)
     rect = None
     try:

@@ -172,7 +172,7 @@ class Agent:
                         should_stop=self._should_abort or (lambda: False), take_notes=notes,
                         to_screen=op.to_screen_vision, max_steps=max_steps,
                         plan=plan if getattr(config, "OPERATOR_PLANNER", True) else None,
-                        **self._operator_text_first())
+                        capture=op.capture_screen, **self._operator_text_first())
         result = o.run(goal)
         try:                                     # live test 2026-10-28: the board readied, then played by hand
             import game_play

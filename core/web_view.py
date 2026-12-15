@@ -160,7 +160,7 @@ class WebView:
         snap = self.snapshot()
         els = snap.get("elements") or []
         size = (int(snap.get("width") or 1280), int(snap.get("height") or 800))
-        marks = op.marks_from_elements(els, screen=size)
+        marks = op.marks_from_elements(els, screen=size, limit=op.MAX_MARKS_TEXT)
         texts = op.text_rows(els)
         title = snap.get("title") or ""
         fp = hashlib.sha1(repr((title, [(m["role"], m["name"], tuple(m["rect"])) for m in marks], texts))
@@ -180,16 +180,30 @@ class WebView:
             origin = (l, t)
         png = self.page.screenshot(**kw)
         img = Image.open(io.BytesIO(png)).convert("RGB")
-        marks = obs["marks"]
+        all_marks = obs["marks"]
+        marks = [dict(m) for m in all_marks[:op.MAX_MARKS]]
         if crop:
-            marks = [m for m in marks if crop[0] <= m["x"] < crop[2] and crop[1] <= m["y"] < crop[3]]
-        marked = op.draw_marks(img, marks, origin=origin)
+            marks = [m for m in all_marks if crop[0] <= m["x"] < crop[2] and crop[1] <= m["y"] < crop[3]]
+            marks = marks[:op.MAX_MARKS]
+        shown, grid = img, None
+        import config
+        if getattr(config, "OPERATOR_GRID", True):
+            from core import locate
+            grid = locate.make_grid(img.width, img.height, origin=origin)
+            shown = locate.draw_grid(img, grid)
+        marked = op.draw_marks(shown, marks, origin=origin)
         buf = io.BytesIO()
         marked.save(buf, format="PNG")
         obs.update(b64=base64.b64encode(buf.getvalue()).decode("ascii"), dims=marked.size, scale=1.0,
-                   origin=origin, marks=marks)
+                   origin=origin, marks=marks, all_marks=all_marks, grid=grid.as_dict() if grid else None,
+                   image=img, image_origin=origin)
         obs.pop("text_only", None)
         return obs
+
+    def capture(self):
+        """A plain screenshot of the page and its top-left, for finding words or pictures (core/locate.py)."""
+        from PIL import Image
+        return Image.open(io.BytesIO(self.page.screenshot())).convert("RGB"), (0, 0)
 
     # ---- hands ---------------------------------------------------------------------------------------
     def _refuse(self, tool, why):

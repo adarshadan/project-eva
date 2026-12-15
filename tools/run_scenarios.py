@@ -100,7 +100,7 @@ def browser_operator(view, max_steps, *, decide=None, decide_text=None, plan="de
                        batch_max=int(getattr(config, "OPERATOR_BATCH_MAX", op.BATCH_MAX) or op.BATCH_MAX),
                        router_on=bool(getattr(config, "OPERATOR_ROUTER", True)),
                        min_marks=int(getattr(config, "OPERATOR_TEXT_MIN_CONTROLS", 6) or 6),
-                       halt_when=op.payment_page)
+                       halt_when=op.payment_page, capture=view.capture)
 
 
 def score(scenario, state, result, seconds, counter=None, refused=()):

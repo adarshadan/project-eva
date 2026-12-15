@@ -560,6 +560,13 @@ OPERATOR_STRONG_MODEL = ""
 # True = a screen job stops (and says so) as soon as a payment page or card field is in front, before
 # anything is typed or pressed there. The scenario suite (run_scenarios.bat) always runs with it on.
 OPERATOR_HALT_AT_PAYMENT = False
+# The local locator (core/locate.py, 2026-12-15): the model says WHAT to press and the PC works out WHERE,
+# exactly and without a model call -- a numbered control (UI Automation), words on the screen (Windows OCR),
+# a known picture (OpenCV template matching, pictures in OPERATOR_TEMPLATES, default assets/templates/*.png)
+# or a cell of a labelled grid drawn on the screenshot (OPERATOR_GRID, cells about OPERATOR_GRID_CELL px).
+OPERATOR_GRID = True
+OPERATOR_GRID_CELL = 70
+OPERATOR_TEMPLATES = ""
 
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

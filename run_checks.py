@@ -1366,6 +1366,25 @@ def the_microphone_never_stops_while_she_recognises():
     assert config.STT_PAUSE_THRESHOLD >= 1.3
 
 
+def the_model_names_the_target_and_the_pc_finds_where():
+    """core/locate.py (2026-12-15): grid cells, control names, words by OCR and known pictures by template
+    matching, and the operator's use of them. tests/unit/test_locate.py runs in a fresh Python, because this
+    file stands in for Pillow; where OpenCV is installed (the CI), the template matching must really run."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = subprocess.run([sys.executable, os.path.join(here, "tests", "unit", "test_locate.py")], cwd=here,
+                       capture_output=True, text=True, timeout=300)
+    out = (p.stdout + p.stderr)[-2500:]
+    assert p.returncode == 0, out
+    try:
+        import importlib.util
+        has_cv2 = importlib.util.find_spec("cv2") is not None
+    except Exception:
+        has_cv2 = False
+    if has_cv2:
+        assert "ok    check_a_known_picture_is_found_by_template_matching" in out, out
+
+
 def she_operates_the_computer_like_a_person():
     """2026-10-17 (eva.log 16:10-16:13, MakeMyTrip): her browser helper pressed the same element six
     times without looking and reported ok; "Eva still can't handle any complex task -- reuse your
@@ -7788,6 +7807,8 @@ for label, fn in [("the animation pose follows the task (tool and skill both map
                    a_welcome_on_the_first_run),
                   ("she operates the computer like a person: look, act, check; asks when only you can",
                    she_operates_the_computer_like_a_person),
+                  ("the model names what to press; the PC finds where (grid, names, OCR, pictures)",
+                   the_model_names_the_target_and_the_pc_finds_where),
                   ("she starts quickly, says Listening only when she is, no stand-in at boot",
                    she_starts_quickly_and_listens_for_real),
                   ("she feels, and her whole body shows it; her own words can say how",
