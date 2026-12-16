@@ -1,1 +1,2 @@
 pytest==8.*
+pip-audit==2.*

@@ -38,6 +38,17 @@ logging.basicConfig(
 )
 
 
+# Every handler cleans the line first: model replies and screen text carry names, emails, phone and card
+# numbers, and eva.log is shared when something goes wrong (security review, 16 Dec 2026, finding 3).
+try:
+    import audit as _audit
+    for _h in logging.getLogger().handlers:
+        if not any(isinstance(f, _audit.RedactingFilter) for f in _h.filters):
+            _h.addFilter(_audit.RedactingFilter())
+except Exception as _e:   # never stop Eva from starting over a log filter
+    logging.getLogger(__name__).warning(f"Log redaction is off: {_e}")
+
+
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 

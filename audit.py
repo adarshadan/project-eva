@@ -49,6 +49,45 @@ def redact(text: str) -> str:
     return text
 
 
+# Personal data in model replies and screen text (security review, 16 Dec 2026, finding 3): emails, phone
+# numbers written as phone numbers (a leading + or grouped digits -- a bare 10-digit run is often a time
+# stamp), and card-like numbers that pass the Luhn check.
+_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
+_PHONE = re.compile(r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{2,5}\)?(?:[\s.-]?\d{2,5}){2,4}\b"
+                    r"|\b\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b")
+_CARD = re.compile(r"\b\d(?:[ -]?\d){12,18}\b")
+
+
+def _luhn(digits: str) -> bool:
+    total, alt = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if alt:
+            d = d * 2 - 9 if d > 4 else d * 2
+        total, alt = total + d, not alt
+    return total % 10 == 0
+
+
+def redact_personal(text: str) -> str:
+    text = _EMAIL.sub("[EMAIL]", text)
+    text = _CARD.sub(lambda m: "[CARD]" if _luhn(re.sub(r"\D", "", m.group(0))) else m.group(0), text)
+    return _PHONE.sub("[PHONE]", text)
+
+
+class RedactingFilter(logging.Filter):
+    """Cleans every log line of secrets and personal data before any handler writes it."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+            clean = redact_personal(redact(msg))
+            if clean != msg:
+                record.msg, record.args = clean, None
+        except Exception:                      # a log line must never be lost to its cleaning
+            pass
+        return True
+
+
 class AuditLog:
     def __init__(self, path=None, max_bytes=5_000_000, backups=3, clock=time.time):
         self.path = path or default_path()

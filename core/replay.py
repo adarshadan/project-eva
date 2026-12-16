@@ -25,6 +25,7 @@ import threading
 import time
 
 import audit
+from core import safe_paths
 from logger import get_logger
 
 log = get_logger(__name__)
@@ -158,7 +159,8 @@ class Trace:
             for e in self._pending:
                 e.wait(6.0)
         if not (failed and self.acted):
-            shutil.rmtree(self.dir, ignore_errors=True)
+            if safe_paths.checked(self.dir, self.root):
+                shutil.rmtree(self.dir, ignore_errors=True)
             return None
         stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(self.started))
         slug = re.sub(r"[^a-z0-9]+", "-", self.text.lower())[:40].strip("-") or "task"
@@ -169,7 +171,8 @@ class Trace:
         keep = int(_config("REPLAY_KEEP", KEEP))
         prune(self.root, keep=max(1, keep - 1))
         if os.path.isdir(self.dir):
-            shutil.rmtree(final, ignore_errors=True)
+            if safe_paths.checked(final, self.root):
+                shutil.rmtree(final, ignore_errors=True)
             os.replace(self.dir, final)
         else:
             os.makedirs(final, exist_ok=True)
@@ -195,11 +198,12 @@ def prune(root=None, keep=None):
     except OSError:
         return
     for d in kept[:-keep]:
-        shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        if safe_paths.checked(os.path.join(root, d), root):
+            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
     try:                                          # scratch left by a task that never finished (a crash)
         for d in os.listdir(root):
             p = os.path.join(root, d)
-            if d.startswith("_current-") and time.time() - os.path.getmtime(p) > 3600:
+            if d.startswith("_current-") and time.time() - os.path.getmtime(p) > 3600 and safe_paths.checked(p, root):
                 shutil.rmtree(p, ignore_errors=True)
     except OSError:
         pass

@@ -18,6 +18,8 @@ import threading
 import time
 import uuid
 
+from core import safe_paths
+
 from logger import get_logger
 
 log = get_logger(__name__)
@@ -93,7 +95,7 @@ def commit(pending, result):
         return
     ok = isinstance(result, dict) and result.get("ok")
     if not ok:
-        if pending.get("backup"):
+        if pending.get("backup") and safe_paths.checked(pending["backup"], root()):
             try:
                 os.remove(pending["backup"])
             except OSError:
@@ -118,7 +120,7 @@ def _prune(entries):
     for n in os.listdir(folder):
         p = os.path.join(folder, n)
         try:
-            if p not in keep or os.path.getmtime(p) < cutoff:
+            if (p not in keep or os.path.getmtime(p) < cutoff) and safe_paths.checked(p, folder):
                 os.remove(p)
         except OSError:
             pass
