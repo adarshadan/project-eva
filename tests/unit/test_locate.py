@@ -192,7 +192,10 @@ def _operator(capture=None):
     def dispatch(tool, args):
         calls.append((tool, dict(args)))
         return {"ok": True}
-    o = op.Operator(dispatch, lambda: None, lambda p, o_: "{}", sleep=lambda s: None, capture=capture)
+    from core.belief import Belief
+    o = op.Operator(dispatch, lambda: None, lambda p, o_: "{}", sleep=lambda s: None, capture=capture,
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.belief.read_foreground = lambda: None          # a clean Python: never the real foreground window
     return o, calls
 
 

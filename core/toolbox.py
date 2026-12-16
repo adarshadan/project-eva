@@ -40,6 +40,7 @@ CORE = (
 GROUPS = {
     "windows": ("arrange windows: minimise, maximise, move, resize, saved layouts",
                 ("minimize_window", "maximize_window", "restore_window", "move_window", "resize_window",
+                 "send_window_to_back", "desktop_windows",
                  "get_window_rect", "save_layout", "restore_layout", "list_layouts", "restore_foreground")),
     "screen_detail": ("finer screen control: find things by picture, a local screen map with exact coordinates "
                       "(board squares, a labelled grid, known pictures), the control tree, right/double click, drag, "

@@ -61,7 +61,9 @@ def _step_gate_for_scripts(request, monkeypatch):
         yield
         return
     monkeypatch.setattr(belief, "_read_windows", lambda: {})
+    monkeypatch.setattr(belief, "_read_desktop", lambda: belief.desk.Desktop())
     monkeypatch.setattr(belief, "_read_clipboard", lambda: None)
+    monkeypatch.setattr(belief, "_read_foreground", lambda: None)
     monkeypatch.setattr("core.score.scores_path", lambda: "")
     monkeypatch.setitem(op._VISION_OUT, "until", 0.0)             # the session-wide vision cut-off, per test
     if request.node.get_closest_marker("strict_records") is None:

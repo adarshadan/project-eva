@@ -123,6 +123,8 @@ except Exception as _e:
 try:
     from core import belief as _belief, operator as _op_gate, score as _score
     _belief._read_windows, _belief._read_clipboard = (lambda: {}), (lambda: None)
+    _belief._read_foreground = lambda: None
+    _belief._read_desktop = lambda: _belief.desk.Desktop()
     _score.scores_path = lambda: ""
     _one, _many = _op_gate.parse_action, _op_gate.parse_actions
 

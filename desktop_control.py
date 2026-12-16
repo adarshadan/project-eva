@@ -192,6 +192,76 @@ def list_windows(include_own: bool = False):
     return result
 
 
+_PROC_NAMES: dict = {}
+
+
+def _process_name(pid) -> str:
+    """The program behind a process id, without its extension ('' if unreadable). Cached per pid."""
+    if not pid:
+        return ""
+    if pid not in _PROC_NAMES:
+        try:
+            import psutil
+            _PROC_NAMES[pid] = os.path.splitext(psutil.Process(pid).name())[0]
+        except Exception:
+            _PROC_NAMES[pid] = ""
+    return _PROC_NAMES[pid]
+
+
+def _cloaked(hwnd: int) -> bool:
+    """Windows keeps some windows 'visible' but hidden from view (suspended store apps, other desktops)."""
+    try:
+        val = ctypes.c_int(0)
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(hwnd), 14, ctypes.byref(val), ctypes.sizeof(val))
+        return bool(val.value)
+    except Exception:
+        return False
+
+
+def desktop_windows(include_own: bool = False):
+    """The whole desktop, front to back: every titled top-level window with its program, title, whether it is in
+    front, minimised or maximised, and its rectangle. One read, no messages sent to the windows themselves
+    (a hung program cannot stall it)."""
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    front = int(u.GetForegroundWindow() or 0)
+    out = []
+    for z, w in enumerate(gw.getAllWindows()):          # EnumWindows order: top of the z-order first
+        title = (w.title or "").strip()
+        if not title:
+            continue
+        h = int(w._hWnd)
+        own = is_own_window(h)
+        if own and not include_own:
+            continue
+        hv = ctypes.c_void_p(h)
+        if not u.IsWindowVisible(hv) or _cloaked(h):
+            continue
+        try:
+            import ctypes.wintypes as wt
+            rect = wt.RECT()
+            u.GetWindowRect(hv, ctypes.byref(rect))
+            r = (rect.left, rect.top, rect.right, rect.bottom)
+        except Exception:
+            r = None
+        out.append({"handle": h, "title": title, "app": _process_name(_window_pid(h)), "front": h == front,
+                    "minimized": bool(u.IsIconic(hv)), "maximized": bool(u.IsZoomed(hv)), "rect": r, "z": z,
+                    **({"is_eva_herself": True} if own else {})})
+    return {"windows": out, "front": front or None}
+
+
+def send_window_to_back(window_handle: int):
+    """Puts a window at the bottom of the z-order without activating anything else."""
+    if is_own_window(window_handle):
+        return {"ok": False, "error": "that window belongs to Eva herself -- refusing to move it."}
+    HWND_BOTTOM, SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 1, 0x1, 0x2, 0x10
+    ok = ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(int(window_handle)), ctypes.c_void_p(HWND_BOTTOM),
+                                           0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+    if not ok:
+        return {"ok": False, "error": STALE_HANDLE_MSG}
+    return {"ok": True, "verified": False, "note": "sent to the back"}
+
+
 def get_foreground_app():
     """The window in front. Read straight from Win32: pygetwindow's
     getActiveWindow() raises "1400 - Invalid window handle" when that window
@@ -1082,6 +1152,7 @@ def click_coords(x: int, y: int, reason_no_element: str, quick: bool = False):
         return blocked
     if quick:
         pyautogui.moveTo(x, y)
+        time.sleep(0.06)        # hover first: some programs ignore a press that arrives with the pointer
         pyautogui.click()
         return {"ok": True, "delivered": True, "verified": False, "note": "checked by the caller"}
     before = screen_snapshot()
@@ -1194,8 +1265,11 @@ def launch_app(name_or_path: str, argument: str = ""):
                        if w._hWnd not in before and w.title.strip()]
         if new_windows:
             w = new_windows[0]
+            # a new window can open BEHIND the one in front (Windows' foreground lock refuses a background
+            # process): bring it forward and say whether it came
+            in_front = _force_foreground(w._hWnd) if sys.platform == "win32" else None
             return {"ok": True, "verified": True, "found_via": resolved.get("via"),
-                    "window": {"handle": w._hWnd, "title": w.title}}
+                    "window": {"handle": w._hWnd, "title": w.title}, "in_front": in_front}
         return {"ok": True, "verified": False, "found_via": resolved.get("via"),
                 "note": "the process was started but no new window appeared within ~1.5s. It "
                         "may still be loading, or it may have exited immediately. Check with "

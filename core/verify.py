@@ -13,7 +13,7 @@ The expected change uses a small fixed vocabulary, so code can test it:
 Outcomes, worst first: harmful (content Eva did not write, verified work overwritten), surprise (an
 unpredicted change), missed (the predicted change did not happen), match, observed (nothing was predicted).
 Text checks are EXACT: a field must equal what was typed, a document its baseline plus what was typed --
-"contains" let extra text through (desktop scenario, 15 Dec: a stray line before the answer passed).
+"contains" let extra text through: a stray line before the expected text still passed.
 Generic: windows, controls, values, the clipboard; no app names.
 """
 from __future__ import annotations
@@ -21,9 +21,11 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from core import desktop as desk
 from core.belief import INPUT_ROLES, Belief, Diff, Reading, control_key, diff
 
 KINDS = ("value", "visible", "window_opens", "window_closes", "state", "none", "unknown")
+DERIVED = ("window", "app_in_front")          # added by code only, never taken from the model
 LINE_ROLES = ("field", "combo box", "spinner", "edit", "text field", "search box")
 VALUE_MAX = 150                       # structure.py reads values to 160 characters: past this, prefix only
 
@@ -71,8 +73,15 @@ def normalize(act: dict, now: Reading, model_expect: object) -> list[dict]:
         if want is not None:
             items = [i for i in items if not (i["change"] == "value" and _mark(now, i.get("target")) is target)]
             items.append({"change": "value", "target": act.get("mark"), "equals": want, "derived": True})
-    if kind in ("open_app", "open_url") and not any(i["change"] == "window_opens" for i in items):
-        items.append({"change": "window_opens", "soft": True})   # an app may add a tab instead (the gate's job)
+    if kind == "open_url" and not any(i["change"] == "window_opens" for i in items):
+        items.append({"change": "window_opens", "soft": True})   # a browser may add a tab instead
+    if kind == "open_app":
+        # opened or brought forward, it must END UP IN FRONT: a window that opens behind is no use to the job
+        items = [i for i in items if i["change"] != "window_opens"]
+        items.append({"change": "app_in_front", "app": str(act.get("app") or act.get("text") or "")})
+    if kind == "window" and act.get("handle") and act.get("op") in desk.WINDOW_OPS:
+        items = [{"change": "window", "handle": int(act["handle"]), "state": desk.WINDOW_OPS[act["op"]][1],
+                  "args": {k: act[k] for k in ("x", "y", "w", "h") if k in act}}]
     return items or [{"change": "unknown"}]
 
 
@@ -133,6 +142,24 @@ def check(items: list[dict], act: dict, before: Reading, after: Reading, belief:
             return "missed", f"'{key.split('|', 1)[1]}' holds {got[:70]!r}, not {want[:50]!r}", d
         if c == "visible" and not _seen(str(i.get("text") or ""), after):
             return "missed", f"'{str(i.get('text'))[:50]}' is not on screen", d
+        if c == "window":
+            w = after.desktop.get(i.get("handle"))
+            if not after.desktop.windows:
+                continue                                   # the desktop could not be read: not a miss
+            if not desk.state_holds(w, str(i.get("state")), i.get("args") or {}):
+                return "missed", (f"the window '{(w.title if w else 'that window')[:40]}' is not "
+                                  f"{str(i.get('state')).replace('_', ' ')}"), d
+            continue
+        if c == "app_in_front":
+            front = after.desktop.front
+            if not after.desktop.windows:
+                continue
+            fits = front is not None and (front.handle not in before.windows or
+                                          desk.find_app(desk.Desktop((front,)), str(i.get("app"))) is not None)
+            if not fits:
+                return "missed", (f"'{str(i.get('app'))[:30]}' is not in front"
+                                  + (f" ('{front.title[:40]}' is)" if front else "")), d
+            continue
         if c == "window_opens" and not (d.new_windows or d.window_changed):
             return "missed", "no new window opened", d
         if c == "window_closes" and not (d.window_changed or before.window in d.closed_windows):

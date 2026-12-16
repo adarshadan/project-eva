@@ -21,6 +21,7 @@ from typing import Callable, Optional
 
 from core import verify
 from core.belief import INPUT_ROLES, Belief, Reading, control_key
+from core.desktop import WINDOW_OPS
 from core.score import Score
 from core.step_record import (CLOSED, DRAFTED, EXECUTED, REFUSED, RISKS, VALIDATED, VERIFIED, StepError,
                               StepRecord)
@@ -31,13 +32,15 @@ log = logging.getLogger(__name__)
 PC_TOOLS = frozenset({
     "click_coords", "double_click_coords", "right_click_coords", "drag_coords", "move_mouse", "scroll",
     "type_text", "send_hotkey", "click_element", "type_into_element", "launch_app", "browser_open",
-    "browser_act", "focus_window", "close_window", "set_clipboard", "page_type", "page_click"})
+    "browser_act", "focus_window", "close_window", "set_clipboard", "page_type", "page_click",
+    "minimize_window", "maximize_window", "restore_window", "move_window", "resize_window", "send_window_to_back"})
 
 _PASTE_KEYS = re.compile(r"^(ctrl\+v|shift\+insert|ctrl\+shift\+v)$", re.I)
 _PASTE_NAME = re.compile(r"^\s*paste\b", re.I)
 _DELETE_NAME = re.compile(r"\b(delete|remove|erase|discard|clear all)\b", re.I)
 _CLOSE_KEYS = re.compile(r"^(alt\+f4|ctrl\+w|ctrl\+f4)$", re.I)
 MAX_UNKNOWN_IN_A_ROW = 3                     # exploratory steps (approved 16 Dec, Q1)
+INPUT_KINDS = frozenset({"click", "double_click", "right_click", "type", "key", "scroll"})
 
 
 class Door:
@@ -156,6 +159,10 @@ class Executor:
             reason = "the screen was not read after the last action -- read it again"
         elif act_needs_target(rec.action) and _mark(rec.now, rec.action.get("mark")) is None:
             reason = f"control [{rec.action.get('mark')}] is not on screen"
+        elif rec.action.get("action") == "window" and (rec.action.get("op") not in WINDOW_OPS or (
+                rec.now.desktop.windows and rec.now.desktop.get(rec.action.get("handle")) is None)):
+            reason = (f"window {rec.action.get('window')} is not on the desktop" if rec.action.get("op") in WINDOW_OPS
+                      else f"unknown window action {rec.action.get('op')!r}: one of {', '.join(WINDOW_OPS)}")
         else:
             rec.code_risk, reason = code_risk(rec.action, rec.now, self.belief, self.goal)
             if not reason and rec.author == "model" and all(i["change"] == "unknown" for i in rec.expect) \
@@ -177,6 +184,14 @@ class Executor:
         if not self.belief.fresh(rec.now):                # re-checked at the door: nothing ran in between
             raise StepError(f"step {rec.seq}: its reading is stale")
         with self.door.held_for(rec):
+            behind = self._not_in_front(rec)
+            if behind:
+                rec.move(REFUSED)
+                rec.outcome, rec.because = "refused", behind
+                self.score.add(rec)
+                rec.move(CLOSED)
+                log.info("Executor: step %s refused: %s", rec.seq, behind)
+                return f"refused: {behind}", {"ok": False, "error": behind, "refused": True}
             said, result = self._act(rec.action, rec.now.obs)
         rec.move(EXECUTED)
         rec.said, rec.result = said, result if isinstance(result, dict) else {}
@@ -184,6 +199,23 @@ class Executor:
         if rec.action.get("action") == "type" and not rec.result.get("denied"):
             self.belief.typed.append(str(rec.action.get("text") or ""))
         return said, rec.result
+
+    def _not_in_front(self, rec: StepRecord) -> str:
+        """Input goes only to the window that was read: if another came in front since, bring the read one
+        back (the door is held for this record); if it will not come, the step is refused."""
+        want = rec.now.window if rec.action.get("action") in INPUT_KINDS else None
+        if not want:
+            return ""
+        fg = self.belief.read_foreground()
+        if fg is None or int(fg) == int(want):
+            return ""
+        r = self.door("focus_window", {"window_handle": int(want)})
+        fg = self.belief.read_foreground()
+        if fg is not None and int(fg) == int(want):
+            log.info("Executor: step %s -- brought its window back in front first", rec.seq)
+            return ""
+        return (f"the window I read ('{rec.now.title[:40]}') is not in front and would not come forward "
+                f"({str((r or {}).get('error') or '')[:60]}) -- the input would land in another window")
 
     # ---- 3. close -------------------------------------------------------------------------------------------
     def close(self, rec: StepRecord, after_obs: Optional[dict], *, forced: str = "", because: str = "") -> tuple[str, str]:
@@ -245,5 +277,7 @@ def run_one(executor: "Executor", act: dict, obs: dict, read: Callable[[dict], R
     if not executor.validate(rec):
         return f"refused: {rec.because}", {"ok": False, "error": rec.because, "refused": True}
     said, result = executor.execute(rec)
+    if result.get("refused"):
+        return said, result
     executor.close(rec, None, forced="observed", because="single action")
     return said, result

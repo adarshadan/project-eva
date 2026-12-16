@@ -12,6 +12,8 @@ import logging
 import time
 from typing import Callable, Optional
 
+from core import desktop as desk
+
 log = logging.getLogger(__name__)
 
 INPUT_ROLES = ("field", "combo box", "document", "spinner", "edit", "text field", "search box")
@@ -39,6 +41,7 @@ class Reading:
     windows: dict                             # top-level window handle -> title
     clipboard: Optional[str]                  # sha256 prefix of the clipboard text, or None if unreadable
     obs: dict = dataclasses.field(compare=False, repr=False, default_factory=dict)
+    desktop: desk.Desktop = dataclasses.field(compare=False, repr=False, default_factory=desk.Desktop)
 
 
 def clipboard_fingerprint(text: Optional[str]) -> Optional[str]:
@@ -53,22 +56,43 @@ def _read_clipboard() -> Optional[str]:
         return None
 
 
-def _read_windows() -> dict:
+def _read_foreground() -> Optional[int]:
     try:
         import desktop_control as dc
-        return {int(w["handle"]): str(w.get("title") or "") for w in dc.list_windows().get("windows") or []}
+        h = dc._foreground_handle()[0]
+        return int(h) if h else None
     except Exception:
-        return {}
+        return None
+
+
+def _read_desktop() -> desk.Desktop:
+    try:
+        import desktop_control as dc
+        return desk.from_listing(dc.desktop_windows())
+    except Exception:
+        return desk.Desktop()
+
+
+def _read_windows() -> dict:
+    """Only the titles: kept for callers that need no more."""
+    return _read_desktop().titles
 
 
 class Belief:
     """The job's state as code reads it. seq counts the actions the executor has run."""
 
     def __init__(self, read_windows: Optional[Callable[[], dict]] = None,
-                 read_clipboard: Optional[Callable[[], Optional[str]]] = None):
-        # looked up when called, so tests can replace the module's readers
-        self.read_windows = read_windows or (lambda: _read_windows())
+                 read_clipboard: Optional[Callable[[], Optional[str]]] = None,
+                 read_desktop: Optional[Callable[[], desk.Desktop]] = None):
+        # looked up when called, so tests can replace the module's readers. A reader of titles only
+        # (read_windows) gives a desktop of titles; otherwise the whole desktop is read.
+        if read_desktop is None and read_windows is not None:
+            read_desktop = lambda: desk.from_listing(  # noqa: E731
+                [{"handle": h, "title": t} for h, t in (read_windows() or {}).items()])
+        self.read_desktop = read_desktop or (lambda: _read_desktop())
+        self.names = desk.Names()                      # W1, W2 ... for this job
         self.read_clipboard = read_clipboard or (lambda: _read_clipboard())
+        self.read_foreground = lambda: _read_foreground()   # None: cannot tell (then not checked)
         self.seq = 0
         self.start: Optional[Reading] = None           # the inventory when the job began
         self.last: Optional[Reading] = None
@@ -84,10 +108,11 @@ class Belief:
             v = _value(m)
             if v is not None and str(m.get("role") or "").lower() in INPUT_ROLES:
                 values.setdefault(control_key(m), v)
+        d = self.read_desktop()
         r = Reading(seq=self.seq, at=time.monotonic(), window=obs.get("window"), title=str(obs.get("title") or ""),
                     fp=str(obs.get("fp") or ""), values=values, controls=frozenset(control_key(m) for m in marks),
-                    texts=tuple(obs.get("texts") or ()), windows=self.read_windows(),
-                    clipboard=self.read_clipboard(), obs=obs)
+                    texts=tuple(obs.get("texts") or ()), windows=d.titles,
+                    clipboard=self.read_clipboard(), obs=obs, desktop=d)
         if self.start is None:
             self.start = r
         self.last = r
@@ -97,15 +122,23 @@ class Belief:
         """Read after the last action: nothing has been done since."""
         return reading is not None and reading.seq == self.seq
 
-    def summary(self, limit: int = 15) -> list[str]:
-        """A short inventory for the model: what already exists, so nothing is opened twice."""
+    @property
+    def opened_by_eva(self) -> set:
+        """Windows that were not there when the job began."""
+        if self.start is None or self.last is None:
+            return set()
+        return set(self.last.windows) - set(self.start.windows)
+
+    def summary(self, limit: int = 24) -> list[str]:
+        """What exists now, for the model: the whole desktop (so nothing is opened twice), the values in the
+        window that was read, what Eva verified, and whose the clipboard is."""
         r = self.last
         if r is None:
             return []
-        lines = [f"window in front: '{r.title}'"]
-        others = [t for h, t in r.windows.items() if h != r.window and t][:6]
-        if others:
-            lines.append("other windows already open: " + "; ".join(f"'{t[:50]}'" for t in others))
+        lines = [f"the controls listed are from: '{r.title}'"]
+        if r.desktop.windows:
+            lines.append("DESKTOP, front to back (act on a window with action window):")
+            lines += ["  " + s for s in desk.describe(r.desktop, self.names, self.opened_by_eva)]
         for k, v in list(r.values.items())[:6]:
             lines.append(f"{k.split('|', 1)[1] or k} holds {v[:60]!r}")
         if self.verified:

@@ -299,7 +299,7 @@ def test_only_the_executor_path_sends_pc_actions():
 def test_the_pillar_modules_name_no_app_or_game():
     names = re.compile(r"\b(notepad|calculator|chrome|edge|firefox|wordle|chess|sudoku|2048|excel|word\.exe|"
                        r"freshcart|triptest|youtube|spotify)\b", re.I)
-    for mod in ("step_record.py", "belief.py", "verify.py", "score.py", "executor.py"):
+    for mod in ("step_record.py", "belief.py", "verify.py", "score.py", "executor.py", "desktop.py"):
         src = open(os.path.join(ROOT, "core", mod), encoding="utf-8").read()
         code = re.sub(r'""".*?"""', "", src, flags=re.S)        # history in docstrings may name the scenario
         code = "\n".join(line.split("#", 1)[0] for line in code.splitlines())
@@ -363,3 +363,147 @@ def test_a_command_the_person_asked_for_is_not_refused_by_that_rule():
     rec = e.draft({"action": "type", "mark": 1, "text": "powershell -c Get-Date"}, now, why="asked", expect=None,
                   risk=["runs"])
     assert e.validate(rec)
+
+
+
+# ---- the desktop model: every step knows every window, and can act on any of them ------------------------------
+from core import desktop as desk  # noqa: E402
+
+
+def win(h, title, app="", front=False, minimized=False, rect=(0, 0, 800, 600), z=0):
+    return {"handle": h, "title": title, "app": app, "front": front, "minimized": minimized, "rect": rect, "z": z}
+
+
+def test_every_step_reading_carries_the_whole_desktop_and_who_opened_what():
+    listing = {"now": [win(1, "Inbox - Mailer", "mailer", front=True), win(2, "Report.txt - Editor", "editor", z=1)]}
+    b = Belief(read_clipboard=lambda: None, read_desktop=lambda: desk.from_listing(listing["now"]))
+    b.read(obs([mark(1, "button", "Send")], window=1))
+    listing["now"] = [win(3, "Untitled - Sketcher", "sketcher", front=True)] + \
+        [dict(w, front=False, z=w["z"] + 1) for w in listing["now"]]
+    r = b.read(obs([mark(1, "button", "Pen")], window=3))
+    assert [w.handle for w in r.desktop.windows] == [3, 1, 2] and r.desktop.front.handle == 3
+    lines = "\n".join(b.summary())
+    assert "W1 'Untitled - Sketcher'" in lines and "IN FRONT" in lines and "opened by you" in lines
+    assert "W2 'Inbox - Mailer'" in lines and lines.count("opened by you") == 1
+
+
+def test_an_app_already_on_the_desktop_is_brought_forward_not_started_again():
+    calls = []
+    desk_now = desk.from_listing([win(1, "Inbox - Mailer", "mailer", front=True), win(7, "Calc", "calcpad", z=1)])
+    b = Belief(read_clipboard=lambda: None, read_desktop=lambda: desk_now)
+    b.read_foreground = lambda: None
+    o = op.Operator(lambda tool, args: calls.append((tool, args)) or {"ok": True}, lambda crop=None: {},
+                    lambda p, o_: "{}", sleep=lambda s: None, belief=b)
+    o.score.path = ""
+    ex.run_one(o.executor, {"action": "open_app", "app": "calcpad"}, obs(FORM, window=1), o._read_for)
+    assert calls == [("focus_window", {"window_handle": 7})]                    # by program name
+    calls.clear()
+    ex.run_one(o.executor, {"action": "open_app", "app": "mailer"}, obs(FORM, window=1), o._read_for)
+    assert calls == [("focus_window", {"window_handle": 1})]
+    calls.clear()
+    ex.run_one(o.executor, {"action": "open_app", "app": "calcpad", "new": True}, obs(FORM, window=1), o._read_for)
+    assert calls[0][0] == "launch_app"                                         # a new one when asked for
+    assert desk.find_app(desk_now, "cal") is None                              # whole words only
+
+
+def test_opening_an_app_is_only_done_when_its_window_ends_up_in_front():
+    b = Belief(read_clipboard=lambda: None,
+               read_desktop=lambda: desk.from_listing([win(1, "Chat", "chat", front=True)]))
+    before = b.read(obs(FORM, window=1))
+    act = {"action": "open_app", "app": "sketcher"}
+    items = verify.normalize(act, before, None)
+    behind = desk.from_listing([win(1, "Chat", "chat", front=True), win(5, "Sketcher", "sketcher", z=1)])
+    b.read_desktop = lambda: behind
+    after = b.read(obs(FORM, window=1))
+    outcome, words = verify.check(items, act, before, after, b)[:2]
+    assert outcome == "missed" and "not in front" in words
+    b.read_desktop = lambda: desk.from_listing([win(5, "Sketcher", "sketcher", front=True), win(1, "Chat", "chat", z=1)])
+    after = b.read(obs(FORM, window=5))
+    assert verify.check(items, act, before, after, b)[0] == "match"
+
+
+@pytest.mark.parametrize("op_, args, after_win", [
+    ("front", {}, dict(front=True)),
+    ("back", {}, dict(front=False)),
+    ("minimize", {}, dict(minimized=True)),
+    ("restore", {}, dict(minimized=False)),
+    ("move", {"x": 100, "y": 50}, dict(rect=(100, 50, 900, 650))),
+    ("resize", {"w": 400, "h": 300}, dict(rect=(0, 0, 400, 300))),
+])
+def test_each_window_action_is_predicted_and_checked_against_the_desktop(op_, args, after_win):
+    start = dict(front=op_ == "back", minimized=op_ == "restore")
+    b = Belief(read_clipboard=lambda: None,
+               read_desktop=lambda: desk.from_listing([win(1, "Chat", "chat", front=op_ != "back"),
+                                                       win(4, "Notes", "notes", z=1, **start)]))
+    if op_ == "back":
+        b.read_desktop = lambda: desk.from_listing([win(4, "Notes", "notes", front=True), win(1, "Chat", "chat", z=1)])
+    before = b.read(obs(FORM, window=1))
+    act = {"action": "window", "window": "W2", "op": op_, "handle": 4, **args}
+    items = verify.normalize(act, before, None)
+    assert items[0]["change"] == "window" and items[0]["handle"] == 4
+    worked = win(4, "Notes", "notes", **{**dict(front=False, minimized=False), **after_win})
+    b.read_desktop = lambda: desk.from_listing([worked, win(1, "Chat", "chat", z=1)])
+    assert verify.check(items, act, before, b.read(obs(FORM)), b)[0] == "match"
+    b.read_desktop = lambda: desk.from_listing([win(4, "Notes", "notes", front=op_ == "back",
+                                                    minimized=op_ == "restore", rect=(5, 5, 9, 9)),
+                                                win(1, "Chat", "chat", z=1)])
+    assert verify.check(items, act, before, b.read(obs(FORM)), b)[0] == "missed"
+
+
+def test_a_window_action_goes_through_the_door_and_names_a_window_on_the_desktop():
+    calls = []
+    b = Belief(read_clipboard=lambda: None,
+               read_desktop=lambda: desk.from_listing([win(1, "Chat", "chat", front=True), win(4, "Notes", "notes", z=1)]))
+    b.read_foreground = lambda: None
+    o = op.Operator(lambda tool, args: calls.append((tool, args)) or {"ok": True}, lambda crop=None: {},
+                    lambda p, o_: "{}", sleep=lambda s: None, belief=b)
+    o.score.path = ""
+    now = o._read_for(obs(FORM, window=1))
+    b.summary()                                                   # the planner saw W1 (Chat) and W2 (Notes)
+    act = {"action": "window", "window": "W2", "op": "minimize"}
+    o._name_window(act)
+    assert act["handle"] == 4
+    ex.run_one(o.executor, act, now.obs, o._read_for)
+    assert calls == [("minimize_window", {"window_handle": 4})]
+    assert o.door("minimize_window", {"window_handle": 4}).get("door_closed")  # never outside a record
+    rec = o.executor.draft({"action": "window", "window": "W9", "op": "front", "handle": 99}, o._read_for(now.obs),
+                           why="x", expect=None, risk=["none"])
+    assert not o.executor.validate(rec) and "not on the desktop" in rec.because
+
+
+def test_input_goes_only_to_the_window_that_was_read():
+    e, belief, door, calls, acted = rig()
+    now = belief.read(obs([mark(1, "button", "One")], window=5))
+    fg = {"h": 9}                                               # another window came in front since the read
+    belief.read_foreground = lambda: fg["h"]
+    rec = e.draft({"action": "click", "mark": 1}, now, why="press one", expect="1", risk=["none"])
+    assert e.validate(rec)
+    said, r = e.execute(rec)                                    # it will not come back: refused, nothing sent
+    assert r.get("refused") and rec.outcome == "refused" and not acted
+    assert calls == [("focus_window", {"window_handle": 5})]
+    now = belief.read(obs([mark(1, "button", "One")], window=5))
+    door._dispatch = lambda tool, args: (calls.append((tool, args)), fg.update(h=5), {"ok": True})[2]
+    rec = e.draft({"action": "click", "mark": 1}, now, why="press one", expect="1", risk=["none"])
+    assert e.validate(rec)
+    e.execute(rec)                                              # brought back first, then the click
+    assert acted and rec.state == EXECUTED
+
+
+def test_a_change_that_shows_late_is_waited_for_before_the_step_is_judged():
+    """A program that updates a moment after the input: the step is still a match, and is not repeated."""
+    reads = {"n": 0}
+    before = obs([mark(1, "button", "One"), mark(2, "text", "Display is 0")] + FORM[2:], texts=["0"])
+    late = obs([mark(1, "button", "One"), mark(2, "text", "Display is 1")] + FORM[2:], texts=["1"])
+
+    def read():
+        reads["n"] += 1
+        return before if reads["n"] <= 3 else late          # unchanged for the first reads after the click
+    replies = [{"actions": [{"action": "click", "mark": 1, "why": "enter one", "expect": "Display is 1"}]},
+               {"action": "done", "say": "one entered", "why": "finished"}]
+    calls = []
+    o = op.Operator(lambda t, a: calls.append(t) or {"ok": True}, lambda crop=None: {}, lambda p, o_: "{}",
+                    sleep=lambda s: None, observe_text=read, decide_text=lambda p, t: json.dumps(replies.pop(0)),
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    out = o.run("enter one")
+    assert out["ok"] and calls.count("click_coords") == 1 and o.executor.records[0].outcome == "match"

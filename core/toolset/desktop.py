@@ -46,6 +46,12 @@ register("resize_window", "Resize a window to w by h pixels.",
          {"window_handle": HANDLE, "w": INT(), "h": INT()}, ["window_handle", "w", "h"],
          surface=S.WINDOW, effect=E.INTERACT, fn=dc.resize_window, deadline=15,
          verb="arrange", locus="window", approach="walk")
+register("send_window_to_back", "Put a window behind all others without activating another.",
+         {"window_handle": HANDLE}, ["window_handle"],
+         surface=S.WINDOW, effect=E.INTERACT, fn=dc.send_window_to_back, deadline=10)
+register("desktop_windows", "The whole desktop, front to back: each window's program, title, whether it is in "
+         "front, minimised or maximised, and its rectangle.", {}, [],
+         surface=S.WINDOW, effect=E.OBSERVE, fn=dc.desktop_windows, deadline=10)
 register("minimize_window", "Minimise a window.", {"window_handle": HANDLE}, ["window_handle"],
          surface=S.WINDOW, effect=E.INTERACT, fn=dc.minimize_window, deadline=15,
          verb="tidy", locus="caption_min", approach="walk")
