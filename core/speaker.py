@@ -224,6 +224,9 @@ class Speaker:
                 try:
                     if not self._current(gen):
                         return
+                    note = getattr(self._voice, "set_saying", None)
+                    if note:
+                        note(chunks[i])                  # her ear knows the words she is about to say
                     if self._voice.play_file(path):
                         return                            # interrupted
                 except Exception as e:

@@ -386,6 +386,11 @@ def synthesize(text: str) -> str:
 
 
 def play_file(path: str) -> bool:
+    _note_played(path)
+    return _play_file(path)
+
+
+def _play_file(path: str) -> bool:
     """Plays a synthesized file, blocking until it ends or stop_speaking() is
     called. Returns True if it was stopped early."""
     return _play_interruptible(path)
@@ -613,6 +618,8 @@ class Endpointer:
         self.voice_level = None
         self.open_fraction, self.faint_fraction = 0.015, 0.06
         self.dropped_faint = 0
+        self.n_chunks = 0                 # chunks fed so far: a phrase's place on the capture clock
+        self._next_start = None
         self._reset()
 
     def _reset(self):
@@ -687,6 +694,12 @@ class Endpointer:
         threading.Thread(target=_run, name="eva-turn-check", daemon=True).start()
 
     def feed(self, buf):
+        if getattr(self, "_drop_continues", False):
+            self.meta.pop("continues", None)
+            self._drop_continues = False
+            if self._next_start is not None:
+                self.meta["start_chunk"], self._next_start = self._next_start, None
+        self.n_chunks += 1
         e = _rms(buf, self.width)
         if self.adapt:
             # The room's level = the QUIETEST moment of the last 3 s: speech has gaps between words,
@@ -712,7 +725,8 @@ class Endpointer:
                         break
                     lead += 1
                 self.meta = {"lead_ms": int(lead * self.sec * 1000), "gate": int(self.thr),
-                             "clipped_start": bool(self.ring_e) and self.ring_e[0] > quiet}
+                             "clipped_start": bool(self.ring_e) and self.ring_e[0] > quiet,
+                             "start_chunk": self.n_chunks - len(self.frames)}
                 self.levels = list(self.ring_e)
                 self.ring_e.clear()
                 self.speech, self.silent = self.loud * self.sec, 0
@@ -755,14 +769,24 @@ class Endpointer:
             if self.silent * self.sec >= needed:
                 return self._finish_phrase(rule=old_rule)
         if len(self.frames) * self.sec >= self.limit:
-            out = b"".join(self.frames)
-            log.warning(f"Speech reached the {self.limit:g} s limit and was cut there (config.STT_PHRASE_TIME_LIMIT)")
-            tail = self.frames[-self.tail_n:]
+            # 2026-12-16: the cut used to fall wherever the limit did, often inside a word. It now falls on the
+            # quietest moment of the last 2 s (a gap between words), and the phrase is marked as continuing, so
+            # the pieces reach her as one turn (core/hearing_turns.Ear joins them).
+            look = max(1, min(len(self.frames) - 1, int(round(2.0 / self.sec))))
+            levels = self.levels[-look:] if len(self.levels) >= look else self.levels
+            quiet = min(range(len(levels)), key=levels.__getitem__) if levels else len(levels) - 1
+            q = max(1, min(len(self.frames) - 1, len(self.frames) - len(levels) + quiet))
+            out = b"".join(self.frames[:q + 1])
+            rest, rest_levels = self.frames[q + 1:], self.levels[-(len(self.frames) - q - 1):] if q + 1 < len(self.frames) else []
+            log.warning(f"Speech reached the {self.limit:g} s limit: split at a pause, the rest continues the same turn")
             extra = ({"turn_pauses": self._turn_asked_count, "turn_probs": list(self._turn_probs), "turn_rule": "limit"}
                      if self.turn is not None else {})
-            self.meta = dict(self.meta, level=int(self.loudness(self.levels)), **extra)
+            self.meta = dict(self.meta, level=int(self.loudness(self.levels)), continues=True, **extra)
             self._reset()
-            self.active, self.frames, self.speech = True, list(tail), self.sec   # the rest goes on, unclipped
+            self.active, self.frames, self.levels = True, list(rest), list(rest_levels)
+            self.speech = max(self.sec, len(rest) * self.sec)
+            self._drop_continues = True             # the next piece's own meta, read after this one is taken
+            self._next_start = self.meta.get("start_chunk", 0) + q + 1
             return out
         return None
 
@@ -927,6 +951,7 @@ class _ContinuousListener:
         if vl is not None and vl.level():
             log.info(f"Microphone: the voice on this device is about {vl.level():.0f}; fainter sounds are not phrases")
         dropped = 0
+        clock_base = None
         while self.running.is_set():
             buf = stream.read(chunk)
             if not buf:
@@ -934,9 +959,14 @@ class _ContinuousListener:
             if settle > 0:
                 settle -= 1
                 continue
+            if clock_base is None:
+                clock_base = time.monotonic() - chunk / float(rate)   # when the first fed chunk began
             if vl is not None:
                 ep.voice_level = vl.level()
+            was_active = ep.active
             phrase = ep.feed(buf)
+            if ep.active and not was_active and _ear["ear"] is not None:
+                _ear["ear"].started(clock_base + ep.meta.get("start_chunk", 0) * ep.sec)   # a held half waits
             if vl is not None and ep.dropped_faint != dropped:
                 dropped = ep.dropped_faint
                 vl.faint()
@@ -944,6 +974,8 @@ class _ContinuousListener:
                 seconds = len(phrase) / float(rate * width)
                 audio = sr.AudioData(phrase, rate, width)
                 audio.eva_meta = dict(ep.meta, seconds=round(seconds, 2))
+                t0 = clock_base + ep.meta.get("start_chunk", 0) * ep.sec
+                audio.eva_meta.update(t0=t0, t1=t0 + seconds)
                 if turn is not None:
                     log.info(f"Turn: {seconds:.1f} s, pauses={audio.eva_meta.get('turn_pauses', 0)}, "
                              f"probs={audio.eva_meta.get('turn_probs', [])}, rule={audio.eva_meta.get('turn_rule', '?')}")
@@ -962,9 +994,39 @@ class _ContinuousListener:
             audio, seconds, queued = item
             started = time.monotonic()
             log.info(f"Heard a phrase of {seconds:.1f} s (gate {getattr(audio, 'eva_meta', {}).get('gate', '?')})")
-            self.callback(self.r, audio)
+            for piece in split_by_speaker(audio):
+                self.callback(self.r, piece)
             log.debug(f"Phrase of {seconds:.1f} s: waited {started - queued:.2f} s, "
                       f"recognised in {time.monotonic() - started:.2f} s")
+
+
+def split_by_speaker(audio):
+    """One phrase -> one AudioData per voice in it (core/hearing_turns.split_speakers): two people taking
+    turns with short gaps were one phrase, recognised and answered as one request."""
+    if not getattr(config, "STT_SPLIT_SPEAKERS", True):
+        return [audio]
+    try:
+        from core import hearing_turns
+        cuts = hearing_turns.split_speakers(audio.frame_data, audio.sample_rate)
+    except Exception:
+        log.exception("Could not split the phrase by speaker")
+        return [audio]
+    if len(cuts) < 2:
+        return [audio]
+    meta = getattr(audio, "eva_meta", {}) or {}
+    out = []
+    for k, (a, b) in enumerate(cuts):
+        piece = sr.AudioData(audio.frame_data[a * audio.sample_width: b * audio.sample_width],
+                             audio.sample_rate, audio.sample_width)
+        m = dict(meta, seconds=round((b - a) / float(audio.sample_rate), 2), piece=k)
+        if "t0" in meta:
+            m.update(t0=meta["t0"] + a / float(audio.sample_rate), t1=meta["t0"] + b / float(audio.sample_rate))
+        if k < len(cuts) - 1:
+            m.pop("continues", None)
+        piece.eva_meta = m
+        out.append(piece)
+    log.info(f"The phrase held {len(out)} voices; each is heard on its own")
+    return out
 
 
 HEARING_DIR = os.path.join(os.path.expanduser("~"), ".eva", "hearing")
@@ -1089,6 +1151,96 @@ def capturing() -> bool:
     return _capture_state["started"]
 
 
+# ---- her ear (core/hearing_turns.Ear): who spoke, whether it was meant for her, which turns reach her ----------
+_ear = {"ear": None, "ticker": None, "saying": ""}
+OWNER_VOICE_PATH = os.path.join(os.path.expanduser("~"), ".eva", "hearing", "owner_voice.npz")
+
+
+def _start_ear(on_heard, on_error=None):
+    if not getattr(config, "STT_EAR", True):
+        return None
+    if _ear["ear"] is not None:
+        _ear["on_heard"] = on_heard
+        return _ear["ear"]
+    try:
+        from core import hearing_turns
+        ear = hearing_turns.Ear()
+        ear.owner.load(OWNER_VOICE_PATH)
+        ear.on_learnt = lambda: ear.owner.save(OWNER_VOICE_PATH)
+    except Exception:
+        log.exception("Her ear could not start -- every phrase goes to her as before")
+        return None
+    _ear["ear"] = ear
+
+    def tick():
+        while _ear["ear"] is ear:
+            time.sleep(0.2)
+            try:
+                for turn in ear.tick(time.monotonic()):
+                    _deliver(turn, _ear.get("on_heard"))
+            except Exception:
+                log.exception("Her ear's timer failed")
+    _ear["on_heard"] = on_heard
+    t = threading.Thread(target=tick, name="eva-ear", daemon=True)
+    _ear["ticker"] = t
+    t.start()
+    return ear
+
+
+def _ear_hear(ear, audio, text, on_heard):
+    from core import hearing_turns
+    meta = getattr(audio, "eva_meta", None) or {}
+    now = time.monotonic()
+    t1 = meta.get("t1", now)
+    t0 = meta.get("t0", t1 - len(audio.frame_data) / float(audio.sample_rate * audio.sample_width))
+    ph = hearing_turns.Phrase(t0, t1, audio.frame_data, audio.sample_rate, text or "", now,
+                              continues=bool(meta.get("continues")), meta=meta)
+    for turn in ear.hear(ph):
+        _deliver(turn, on_heard)
+
+
+def _deliver(turn, on_heard):
+    if turn is None or on_heard is None:
+        return
+    if not turn.addressed:
+        log.info(f"Overheard ({turn.speaker}: {turn.why}; {turn.spk_why}): {turn.text!r}")
+        return
+    log.info(f"Heard ({turn.speaker}: {turn.why}; {turn.spk_why}): {turn.text!r}")
+    vl = _voice_level["vl"]
+    if vl is not None and turn.speaker == "owner":
+        for ph in turn.phrases:
+            vl.understood((ph.meta or {}).get("level"))
+    info = {"speaker": turn.speaker, "why": turn.why, "overheard": list(turn.overheard), "ready": True}
+    try:
+        on_heard(turn.text, info)
+    except TypeError:
+        on_heard(turn.text)
+
+
+def set_saying(text):
+    """What she is about to say aloud (Speaker), so her ear knows her words as well as her sound."""
+    _ear["saying"] = str(text or "")
+
+
+def _note_played(path):
+    ear = _ear["ear"]
+    if ear is None:
+        return
+    try:
+        import wave as _wave
+        with _wave.open(path, "rb") as w:
+            if w.getsampwidth() != 2:
+                return
+            raw = w.readframes(w.getnframes())
+            rate, ch = w.getframerate(), w.getnchannels()
+        if ch > 1:
+            import numpy as _np
+            raw = _np.frombuffer(raw, dtype=_np.int16).reshape(-1, ch).mean(axis=1).astype(_np.int16).tobytes()
+        ear.played(time.monotonic(), raw, rate, _ear.get("saying", ""))
+    except Exception:
+        ear.played(time.monotonic(), b"", 16000, _ear.get("saying", ""))   # her words still count
+
+
 def start_always_listening(on_heard, on_error=None):
     """Starts continuous background listening. on_heard(text) fires for
     every recognized phrase. Safe to call repeatedly -- no-ops if already
@@ -1130,18 +1282,23 @@ def start_always_listening(on_heard, on_error=None):
         if _voice_level["vl"] is None:
             _voice_level["vl"] = VoiceLevel(os.path.join(HEARING_DIR, "voice_level.json"), _device_name())
 
+        ear = _start_ear(on_heard, on_error)
+
         def callback(recognizer, audio):
             try:
-                text = recognize(recognizer, audio)
+                try:
+                    text = recognize(recognizer, audio)
+                except sr.UnknownValueError:
+                    text = ""             # background noise / nothing intelligible -- still heard by the ear
                 keep_phrase(audio, text)
+                if ear is not None:
+                    _ear_hear(ear, audio, text, on_heard)
+                    return
                 if text:
                     vl = _voice_level["vl"]
                     if vl is not None and not is_speaking():     # never learn her own voice coming back
                         vl.understood((getattr(audio, "eva_meta", None) or {}).get("level"))
                     on_heard(text)
-            except sr.UnknownValueError:
-                keep_phrase(audio, "")
-                pass  # background noise / nothing intelligible -- expected, ignore
             except sr.RequestError as e:
                 if on_error:
                     on_error(str(e))

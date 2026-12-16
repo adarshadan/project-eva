@@ -15,14 +15,14 @@ def install(ctx):
 
     taps = []           # one-shot listeners (the welcome's microphone test): fn(text), then removed
 
-    def heard(text):
+    def heard(text, info=None):
         while taps:
             fn = taps.pop(0)
             try:
                 fn(text)
             except Exception:
                 log.exception("A microphone tap failed")
-        runtime.heard(text)
+        runtime.heard(text, info)
 
     def hear_once(fn):
         taps.append(fn)

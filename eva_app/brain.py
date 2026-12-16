@@ -130,10 +130,14 @@ def install(ctx):
     import chat_store
     history = chat_store.ChatHistory()
 
-    def on_message(role, text):
+    def on_message(role, text, mode=None):
         text = chat_store.clean_person_text(text) if role == "me" else text
         if history.add(role, text):
             bridge.fire(lambda: avatar.chat_popup.add_message(role, text))
+            # 2026-12-16: a voice conversation reached the chat window only while it was open, so talking to
+            # her left nothing to read. A spoken turn now shows the window beside her, keyboard untouched.
+            if role == "me" and mode == "voice" and getattr(config, "CHAT_SHOW_ON_VOICE", True):
+                bridge.fire(avatar.reveal_chat)
 
     def bubble_to_notepad(text):
         from core.longform import LongForm

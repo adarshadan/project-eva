@@ -970,6 +970,11 @@ class AvatarWidget(QWidget):
         pos = self.pos() + QPoint(self.width() + 10, 20)
         self.chat_popup.open_at(pos, beside=self.geometry())
 
+    def reveal_chat(self):
+        """The conversation beside her, without taking the keyboard (a voice turn)."""
+        pos = self.pos() + QPoint(self.width() + 10, 20)
+        return self.chat_popup.reveal_at(pos, beside=self.geometry())
+
     # ---------------- animation ----------------
     def play(self, name: str, loop: bool = True, on_result=None):
         """on_result(bool), if given, is called with whether a real clip

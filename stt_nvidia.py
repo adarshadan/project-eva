@@ -24,7 +24,7 @@ MODELS = {"whisper-large-v3": ("b702f636-f60c-4a3d-a6f4-f3568c13bd7d", "en"),
           "parakeet-tdt-0.6b-v2": ("d3fe9151-442b-4204-a70d-5fcc597fd610", "en-US"),
           "canary-1b": ("b0e8b4a5-217c-40b7-9b96-17d84e666317", "en-US")}
 
-_state = {"service": None, "model": None, "resting_until": 0.0}
+_state = {"service": None, "model": None, "resting_until": 0.0, "gone": set()}
 _lock = threading.Lock()
 
 
@@ -81,27 +81,63 @@ def _recognise(model, wav, clock):
     return text
 
 
+def retired(e) -> bool:
+    """The service says this model is not there any more (gRPC NOT_FOUND): no point trying it again.
+    2026-12-16: canary-1b answered every phrase with NOT_FOUND, so every phrase went to Google."""
+    try:
+        code = e.code()
+        if getattr(code, "name", "") == "NOT_FOUND":
+            return True
+    except Exception:
+        pass
+    return "NOT_FOUND" in str(e) or "NotFound" in str(e)
+
+
+def chain():
+    """The models to try, in order: the chosen one, then STT_NVIDIA_FALLBACK_MODELS, without any that are gone."""
+    first = str(getattr(config, "STT_NVIDIA_MODEL", "parakeet-tdt-0.6b-v2"))
+    rest = list(getattr(config, "STT_NVIDIA_FALLBACK_MODELS", ("whisper-large-v3",)) or ())
+    out = []
+    for m in [first] + rest:
+        if m not in MODELS:
+            if m == first:
+                log.warning(f"Unknown STT_NVIDIA_MODEL {m!r}")
+            continue
+        if m not in out and m not in _state.setdefault("gone", set()):
+            out.append(m)
+    return out
+
+
 def transcribe(wav: bytes, clock=time.monotonic, recognise=None):
     if not enabled() or clock() < _state["resting_until"]:
         return None
-    model = str(getattr(config, "STT_NVIDIA_MODEL", "parakeet-tdt-0.6b-v2"))
-    if model not in MODELS:
-        log.warning(f"Unknown STT_NVIDIA_MODEL {model!r}; using Google")
-        return None
     recognise = recognise or _recognise
-    try:
-        text = recognise(model, wav, clock)
-        retry = str(getattr(config, "STT_ENGLISH_RETRY_MODEL", "") or "")
-        if text and not latin(text) and retry in MODELS and retry != model:
-            again = recognise(retry, wav, clock)
-            if again and latin(again):
-                log.info(f"{model} answered in another script; using {retry}: {again!r}")
-                text = again
-        return text
-    except Exception as e:
-        _state["resting_until"] = clock() + float(getattr(config, "STT_NVIDIA_RETRY_SECONDS", 60))
-        with _lock:
-            _state["service"] = None
-        log.warning(f"NVIDIA speech recognition failed ({type(e).__name__}: {str(e)[:160]}) -- using Google "
-                    f"for a minute")
-        return None
+    for model in chain():
+        try:
+            return _transcribe(model, wav, clock, recognise)
+        except Exception as e:
+            if retired(e):
+                _state["gone"].add(model)
+                with _lock:
+                    _state["service"] = None
+                log.warning(f"NVIDIA speech model {model} is no longer served (NOT_FOUND) -- not using it again "
+                            f"this session")
+                continue
+            _state["resting_until"] = clock() + float(getattr(config, "STT_NVIDIA_RETRY_SECONDS", 60))
+            with _lock:
+                _state["service"] = None
+            log.warning(f"NVIDIA speech recognition failed ({type(e).__name__}: {str(e)[:160]}) -- using Google "
+                        f"for a minute")
+            return None
+    return None
+
+
+def _transcribe(model, wav, clock, recognise):
+    text = recognise(model, wav, clock)
+    retry = str(getattr(config, "STT_ENGLISH_RETRY_MODEL", "") or "")
+    if text and not latin(text) and retry in MODELS and retry != model and retry not in _state["gone"]:
+        again = recognise(retry, wav, clock)
+        if again and latin(again):
+            log.info(f"{model} answered in another script; using {retry}: {again!r}")
+            text = again
+    return text

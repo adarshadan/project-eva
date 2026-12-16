@@ -473,6 +473,31 @@ class ChatPanel(QWidget):
         else:
             super().keyPressEvent(event)
 
+    def reveal_at(self, pos: QPoint, beside=None):
+        """Shows the conversation without taking the keyboard from the app in front (a voice turn: the
+        person is not typing here). Already open: nothing changes."""
+        if self.isVisible():
+            return False
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        try:
+            self._place(pos, beside)
+            self.show()
+            self.raise_()
+        finally:
+            self.setAttribute(Qt.WA_ShowWithoutActivating, False)
+        QTimer.singleShot(30, self.scroll_to_last)
+        return True
+
+    def _place(self, pos: QPoint, beside=None):
+        screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
+        a = screen.availableGeometry()
+        x, y = pos.x(), pos.y()
+        if beside is not None and x + self.width() > a.right():
+            x = beside.left() - self.width() - 10
+        x = max(a.left() + 4, min(x, a.right() - self.width() - 4))
+        y = max(a.top() + 4, min(y, a.bottom() - self.height() - 4))
+        self.move(QPoint(x, y))
+
     def open_at(self, pos: QPoint, beside=None):
         """Opens at pos, kept fully on screen; to her left when there is no room on her right."""
         screen = QApplication.screenAt(pos) or QApplication.primaryScreen()

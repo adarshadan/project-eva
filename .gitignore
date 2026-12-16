@@ -21,3 +21,6 @@ eva-scenarios.json
 tools/*.txt
 .claude/
 *.onnx
+
+# hearing harness: its own log
+tools/audio_eval/harness.log*

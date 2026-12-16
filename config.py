@@ -453,7 +453,11 @@ POSE_TUNING = {}
 # words ("Centre button", "become that sell", "place value"); canary-1b kept every opening, heard those
 # right, stayed silent on silence (whisper invents "you"), 0.25 s a phrase on the live path vs 0.88 s.
 STT_BACKEND = "nvidia"
-STT_NVIDIA_MODEL = "canary-1b"
+STT_NVIDIA_MODEL = "parakeet-tdt-0.6b-v2"   # 2026-12-16: canary-1b is retired (NOT_FOUND on every call)
+STT_NVIDIA_FALLBACK_MODELS = ("whisper-large-v3",)   # tried at once when a model is gone
+STT_EAR = True                      # core/hearing_turns.Ear: who spoke, meant for her or not, joined turns
+STT_SPLIT_SPEAKERS = True           # one phrase with two voices is heard as two
+CHAT_SHOW_ON_VOICE = True           # a spoken turn shows the chat window beside her (keyboard untouched)
 STT_NVIDIA_RETRY_SECONDS = 60
 STT_GROQ_FALLBACK = True            # Groq's free Whisper when NVIDIA's recogniser fails (needs GROQ_API_KEY)
 STT_GROQ_MODEL = "whisper-large-v3-turbo"

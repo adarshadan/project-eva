@@ -2224,7 +2224,7 @@ def a_welcome_on_the_first_run():
     assert "avatar.open_chat()" in feat
     assert "welcome)" in _source_any("main.py") and '"eva_app.welcome"' in _source_any("eva_app/startup.py")
     mic = _source_any("eva_app/mic.py")
-    assert "def hear_once(" in mic and "runtime.heard(text)" in mic, "the test still hands what was heard to her"
+    assert "def hear_once(" in mic and "runtime.heard(text" in mic, "the test still hands what was heard to her"
     assert 'getattr(ctx, "welcome_due", False)' in _source_any("eva_app/lifecycle.py")
     assert "return cancel" in mic and "self._cancel_tap()" in ui, "a timed-out test stops listening for the window"
     # what the privacy page promises is true: her own windows are painted over in what leaves the PC

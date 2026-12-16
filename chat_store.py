@@ -106,6 +106,9 @@ def clean_person_text(text: str) -> str:
     """The person's own words, without what the framework attached (the
     selected-text block, the marked-area note)."""
     t = str(text or "")
+    for marker in ("\n\n[Heard around you just before this",):
+        if marker in t:
+            t = t.split(marker)[0]
     for marker in ("\n\n[The person had this text selected", "\n\n[The person marked the screen area"):
         if marker in t:
             t = t.split(marker)[0] + ("  (with the text you selected)" if "selected" in marker else
