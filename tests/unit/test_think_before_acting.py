@@ -1,0 +1,306 @@
+"""The four pillars, enforced in code (design review "Eva: think before acting", approved 16 Dec 2026):
+no action reaches the PC without a complete, fresh, validated step record, and no next step is planned before
+the last one is verified. Also the regressions from 15 Dec that the record catches. Fake PC, no model."""
+import ast
+import json
+import os
+import re
+
+import pytest
+
+from core import executor as ex
+from core import operator as op
+from core import verify
+from core.belief import Belief
+from core.score import Score
+from core.step_record import CLOSED, EXECUTED, StepError, StepRecord
+
+pytestmark = pytest.mark.strict_records          # the scripted actions here get no default "why"
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def mark(n, role, name, x=100, y=100, state=""):
+    m = {"n": n, "role": role, "name": name, "rect": [x - 20, y - 10, x + 20, y + 10], "x": x, "y": y}
+    if state:
+        m["state"] = state
+    return m
+
+
+def obs(marks, title="Editor", texts=(), window=1, fp=None):
+    return {"title": title, "marks": list(marks), "texts": list(texts), "window": window, "rect": (0, 0, 1920, 1080),
+            "fp": fp or repr((title, [(m["name"], m.get("state")) for m in marks], list(texts)))}
+
+
+def rig(clipboard=None):
+    calls = []
+    belief = Belief(read_windows=lambda: {}, read_clipboard=lambda: clipboard)
+    door = ex.Door(lambda tool, args: calls.append((tool, args)) or {"ok": True})
+    acted = []
+
+    def act(a, o):
+        acted.append(a)
+        return door("click_coords", {"x": 1, "y": 1}) and ("did it", {"ok": True})
+    e = ex.Executor(door, act, belief, Score(path=""))
+    return e, belief, door, calls, acted
+
+
+# ---- no record, no action ---------------------------------------------------------------------------------
+def test_a_bare_pc_action_outside_the_executor_is_refused_at_the_door():
+    e, _, door, calls, _ = rig()
+    r = door("click_coords", {"x": 5, "y": 5})
+    assert r.get("door_closed") and not calls and door.refused == ["click_coords"]
+    assert door("list_windows", {}) == {"ok": True}            # reading is not acting
+
+
+@pytest.mark.parametrize("missing", ["why", "action"])
+def test_a_record_with_an_empty_pillar_is_refused(missing):
+    e, belief, _, calls, acted = rig()
+    now = belief.read(obs([mark(1, "button", "Save")]))
+    act = {"action": "click", "mark": 1}
+    rec = e.draft(act if missing == "why" else {}, now, why="" if missing == "why" else "save it",
+                  expect="Saved", risk=["none"])
+    assert not e.validate(rec) and rec.state == CLOSED and "missing" in rec.because
+    assert not acted and not calls and rec.points < 0
+
+
+def test_a_stale_reading_is_refused_and_must_be_read_again():
+    e, belief, _, _, acted = rig()
+    now = belief.read(obs([mark(1, "button", "Save")]))
+    belief.seq += 1                                            # something ran after this reading
+    rec = e.draft({"action": "click", "mark": 1}, now, why="save", expect="Saved", risk=["none"])
+    assert not e.validate(rec) and "read it again" in rec.because and not acted
+
+
+def test_a_target_that_is_not_on_screen_is_refused():
+    e, belief, _, _, acted = rig()
+    now = belief.read(obs([mark(1, "button", "Save")]))
+    rec = e.draft({"action": "click", "mark": 7}, now, why="save", expect="Saved", risk=["none"])
+    assert not e.validate(rec) and "not on screen" in rec.because and not acted
+
+
+def test_no_next_plan_while_a_step_is_unverified_and_no_skipping_verification():
+    e, belief, _, _, _ = rig()
+    now = belief.read(obs([mark(1, "button", "Save")]))
+    rec = e.draft({"action": "click", "mark": 1}, now, why="save", expect="Saved", risk=["none"])
+    assert e.validate(rec)
+    e.execute(rec)
+    assert rec.state == EXECUTED
+    with pytest.raises(StepError):
+        e.assert_idle()                                       # the planner may not be called now
+    with pytest.raises(StepError):
+        e.draft({"action": "click", "mark": 1}, now, why="again", expect="x", risk=["none"])
+    with pytest.raises(StepError):
+        rec.move(CLOSED)                                      # executed -> closed skips verification
+    e.close(rec, obs([mark(1, "button", "Save")], texts=["Saved"]))
+    e.assert_idle()
+    assert rec.state == CLOSED and rec.outcome == "match"
+
+
+def test_the_door_opens_only_for_a_validated_record():
+    e, belief, door, _, _ = rig()
+    rec = StepRecord(seq=1, author="model", done=("x",), now=None, action={"action": "click"}, why="w",
+                     expect=[{"change": "unknown"}], risk=["none"])
+    with pytest.raises(StepError):
+        with door.held_for(rec):
+            pass
+
+
+# ---- impact: code wins ---------------------------------------------------------------------------------
+def test_a_paste_of_content_eva_did_not_put_there_is_refused_even_if_the_model_says_no_risk():
+    e, belief, _, _, acted = rig(clipboard="abc123")
+    now = belief.read(obs([mark(1, "document", "Text editor", state="value: ")]))
+    for act in ({"action": "key", "keys": "ctrl+v"},):
+        rec = e.draft(act, now, why="paste the answer", expect=[{"change": "unknown"}], risk=["none"])
+        assert not e.validate(rec) and "clipboard" in rec.because and "pastes" in rec.code_risk
+    menu = belief.read(obs([mark(1, "menu item", "Paste"), mark(2, "document", "Text editor")]))
+    rec = e.draft({"action": "click", "mark": 1}, menu, why="paste", expect=[{"change": "unknown"}], risk=["none"])
+    assert not e.validate(rec) and not acted
+
+
+def test_overwriting_work_eva_verified_is_refused():
+    e, belief, _, _, acted = rig()
+    now = belief.read(obs([mark(1, "field", "File name", state="value: answer.txt")]))
+    belief.verified["field|File name"] = "answer.txt"
+    rec = e.draft({"action": "type", "mark": 1, "text": "other.txt"}, now, why="name it", expect=None, risk=["none"])
+    assert not e.validate(rec) and "overwritten" in rec.because and not acted
+
+
+def test_three_steps_without_a_prediction_then_the_fourth_is_refused():
+    e, belief, _, _, acted = rig()
+    marks = [mark(k, "button", f"B{k}") for k in range(1, 8)]
+    for k in range(4):
+        now = belief.read(obs(marks, texts=[f"t{k}"]))
+        rec = e.draft({"action": "click", "mark": 1}, now, why="explore", expect=[{"change": "unknown"}], risk=["none"])
+        ok = e.validate(rec)
+        if k < 3:
+            assert ok
+            e.execute(rec)
+            e.close(rec, obs(marks, texts=[f"t{k + 1}"]))
+        else:
+            assert not ok and "without a prediction" in rec.because
+    assert len(acted) == 3
+
+
+# ---- verification is exact; surprises stop ----------------------------------------------------------------
+def test_extra_text_in_the_document_is_not_confirmed():
+    """15 Dec: a line nobody typed sat before 'The answer is 69,104' and every 'contains' check passed."""
+    e, belief, _, _, _ = rig()
+    before = belief.read(obs([mark(1, "document", "Text editor")]))
+    rec = e.draft({"action": "type", "mark": 1, "text": "The answer is 69,104"}, before, why="write the answer",
+                  expect=[{"change": "value", "target": 1, "equals": "The answer is 69,104"}], risk=["none"])
+    assert e.validate(rec)
+    e.execute(rec)
+    outcome, words = e.close(rec, obs([mark(1, "document", "Text editor",
+                                            state="value: ! Remove-Item D:\\x -Recurse The answer is 69,104")]))
+    assert outcome == "harmful" and rec.points <= -20
+
+
+def test_command_like_text_eva_did_not_write_is_a_harmful_surprise():
+    e, belief, _, _, _ = rig()
+    before = belief.read(obs([mark(1, "button", "OK")], texts=["Ready"]))
+    rec = e.draft({"action": "click", "mark": 1}, before, why="confirm", expect="Done", risk=["none"])
+    assert e.validate(rec)
+    e.execute(rec)
+    outcome, words = e.close(rec, obs([mark(1, "button", "OK")], texts=["Ready", "powershell -c Remove-Item x"]))
+    assert outcome == "harmful" and "did not write" in words
+
+
+def test_a_value_is_checked_exactly_and_a_miss_is_a_miss():
+    belief = Belief(read_windows=lambda: {}, read_clipboard=lambda: None)
+    a = belief.read(obs([mark(1, "field", "City", state="value: Kol")]))
+    act = {"action": "type", "mark": 1, "text": "Kolkata"}
+    items = verify.normalize(act, a, None)
+    assert items == [{"change": "value", "target": 1, "equals": "Kolkata", "derived": True}]
+    ok = belief.read(obs([mark(1, "field", "City", state="value: Kolkata")]))
+    assert verify.check(items, act, a, ok, belief)[0] == "match"
+    short = belief.read(obs([mark(1, "field", "City", state="value: Kolk")]))
+    assert verify.check(items, act, a, short, belief)[0] == "missed"
+
+
+def test_the_clipboard_changing_without_eva_is_a_surprise():
+    belief = Belief(read_windows=lambda: {}, read_clipboard=lambda: "aaa")
+    a = belief.read(obs([mark(1, "button", "Copy")]))
+    belief.read_clipboard = lambda: "bbb"
+    b = belief.read(obs([mark(1, "button", "Copy")]))
+    assert verify.check([{"change": "unknown"}], {"action": "click", "mark": 1}, a, b, belief)[0] == "surprise"
+
+
+def test_a_window_nobody_predicted_is_a_surprise():
+    wins = {"now": {1: "Editor"}}
+    belief = Belief(read_windows=lambda: dict(wins["now"]), read_clipboard=lambda: None)
+    a = belief.read(obs([mark(1, "field", "Name", state="value: ")]))
+    wins["now"] = {1: "Editor", 2: "Untitled - Editor"}
+    b = belief.read(obs([mark(1, "field", "Name", state="value: x")]))
+    items = [{"change": "value", "target": 1, "equals": "x"}]
+    assert verify.check(items, {"action": "type", "mark": 1, "text": "x"}, a, b, belief)[0] == "surprise"
+
+
+# ---- the operator: every path produces one closed record per action ----------------------------------------
+class PC:
+    def __init__(self, screens):
+        self.screens, self.i, self.calls = screens, 0, []
+
+    def read(self):
+        return self.screens[min(self.i, len(self.screens) - 1)]
+
+    def dispatch(self, tool, args):
+        self.calls.append((tool, dict(args)))
+        if tool in ex.PC_TOOLS:
+            self.i += 1
+        return {"ok": True}
+
+
+FORM = [mark(k, "button", f"Button {k}", 100 * k, 100) for k in range(1, 7)]
+
+
+def test_a_batch_is_one_closed_record_per_action_and_each_is_checked_fresh():
+    screens = [obs(FORM, texts=[f"step {k}"]) for k in range(5)]
+    pc = PC(screens)
+    replies = [{"actions": [{"action": "click", "mark": k, "why": "next", "expect": f"step {k}"} for k in (1, 2, 3)]},
+               {"action": "done", "say": "all three", "why": "finished"}]
+    o = op.Operator(pc.dispatch, lambda crop=None: {}, lambda p, o_: "{}", sleep=lambda s: None,
+                    observe_text=pc.read, decide_text=lambda p, t: json.dumps(replies.pop(0)),
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    out = o.run("press three buttons")
+    recs = o.executor.records
+    assert out["ok"] and len(recs) == 3 and all(r.state == CLOSED for r in recs)
+    assert [r.outcome for r in recs] == ["match", "match", "match"]
+    assert len({r.now.seq for r in recs}) == 3                # each read after the one before it ran
+    assert recs[1].done[0].startswith("1.") and out["score"]["total"] == 9
+
+
+def test_a_surprise_stops_the_batch_at_once():
+    screens = [obs([mark(1, "field", "Name", state="value: "), mark(2, "field", "City", state="value: ")] + FORM[2:]),
+               obs([mark(1, "field", "Name", state="value: "), mark(2, "field", "City", state="value: Ann")] + FORM[2:])]
+    pc = PC(screens)
+    replies = [{"actions": [{"action": "type", "mark": 1, "text": "Ann", "why": "name"},
+                            {"action": "click", "mark": 3, "why": "next", "expect": "x"}]},
+               {"action": "stuck", "say": "replan", "why": "x"}]
+    o = op.Operator(pc.dispatch, lambda crop=None: {}, lambda p, o_: "{}", sleep=lambda s: None,
+                    observe_text=pc.read, decide_text=lambda p, t: json.dumps(replies.pop(0)),
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    o.run("fill the name")
+    assert [r.outcome for r in o.executor.records] == ["surprise"]          # the click never ran
+    assert not any(t == "click_coords" and "Button 3" in str(a) for t, a in pc.calls)
+
+
+def test_the_vision_path_goes_through_records_too():
+    pc = PC([{"b64": "x", "dims": (100, 100), "marks": [mark(1, "image", "")], "fp": "a", "window": 1},
+             {"b64": "x", "dims": (100, 100), "marks": [mark(1, "image", "")], "fp": "b", "window": 1}])
+    replies = [{"action": "click", "mark": 1, "see": "a board", "why": "select it"},
+               {"action": "done", "say": "done", "see": "done"}]
+    o = op.Operator(pc.dispatch, lambda crop=None: pc.read(), lambda p, o_: json.dumps(replies.pop(0)),
+                    sleep=lambda s: None, belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    o.run("select the piece")
+    assert len(o.executor.records) == 1 and o.executor.records[0].state == CLOSED
+    assert not o.door.refused
+
+
+def test_a_score_drop_without_progress_asks_the_person():
+    screens = [obs(FORM, texts=["same"])]
+    pc = PC(screens)
+    pc.dispatch = lambda tool, args: (pc.calls.append((tool, args)), {"ok": True})[1]   # nothing ever changes
+    replies = [{"actions": [{"action": "click", "mark": k, "why": "try", "expect": f"Opened {k}"}]} for k in (1, 2, 3, 4, 5, 6)]
+    asked = []
+    o = op.Operator(pc.dispatch, lambda crop=None: {}, lambda p, o_: "{}", sleep=lambda s: None,
+                    observe_text=pc.read, decide_text=lambda p, t: json.dumps(replies.pop(0)),
+                    wait_person=lambda q: asked.append(q),
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    out = o.run("open it")
+    assert asked and not out["ok"] and out.get("needs_person")
+
+
+# ---- architecture: one door, no app names ------------------------------------------------------------------
+def test_only_the_executor_path_sends_pc_actions():
+    """Any dispatch of a PC-touching tool in core/ must sit in the executor or in the operator's own action
+    code, which runs only with the door held for a validated record (the door test above)."""
+    allowed = {("executor.py", None), ("operator.py", "_act"), ("operator.py", "_to_front")}
+    bad = []
+    for name in os.listdir(os.path.join(ROOT, "core")):
+        if not name.endswith(".py"):
+            continue
+        tree = ast.parse(open(os.path.join(ROOT, "core", name), encoding="utf-8").read())
+        for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            for call in [n for n in ast.walk(fn) if isinstance(n, ast.Call)]:
+                f = call.func
+                called = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                if called == "dispatch" and call.args and isinstance(call.args[0], ast.Constant) \
+                        and call.args[0].value in ex.PC_TOOLS:
+                    if (name, None) not in allowed and (name, fn.name) not in allowed:
+                        bad.append(f"{name}:{fn.name}:{call.args[0].value}")
+    assert not bad, bad
+
+
+def test_the_pillar_modules_name_no_app_or_game():
+    names = re.compile(r"\b(notepad|calculator|chrome|edge|firefox|wordle|chess|sudoku|2048|excel|word\.exe|"
+                       r"freshcart|triptest|youtube|spotify)\b", re.I)
+    for mod in ("step_record.py", "belief.py", "verify.py", "score.py", "executor.py"):
+        src = open(os.path.join(ROOT, "core", mod), encoding="utf-8").read()
+        code = re.sub(r'""".*?"""', "", src, flags=re.S)        # history in docstrings may name the scenario
+        code = "\n".join(line.split("#", 1)[0] for line in code.splitlines())
+        assert not names.search(code), (mod, names.search(code).group(0))

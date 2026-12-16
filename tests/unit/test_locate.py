@@ -206,9 +206,9 @@ def check_the_operator_prefers_a_box_then_names_words_pictures_cells_and_a_point
     # a named target that is not there with a point beside it: the point is still used
     assert o._target({"cell": "Z1", "point": [500, 500]}, obs)[0] == (350, 210)
     # a named target that is not there and nothing else: the click is not made, and the model is told why
-    what, r = o._act({"action": "click", "cell": "Z1"}, obs)
+    what, r = __import__("core.executor", fromlist=["x"]).run_one(o.executor, {"action": "click", "cell": "Z1"}, obs, o._read_for)
     assert not r["ok"] and "not on the grid" in r["error"] and calls == []
-    what, r = o._act({"action": "click", "cell": "C3"}, obs)
+    what, r = __import__("core.executor", fromlist=["x"]).run_one(o.executor, {"action": "click", "cell": "C3"}, obs, o._read_for)
     assert r["ok"] and calls == [("click_coords", {"x": 175, "y": 175, "reason_no_element": "operator: grid cell C3"})]
 
 
@@ -221,7 +221,7 @@ def check_find_on_the_text_route_takes_a_local_screenshot_not_a_model_call():
     o, calls = _operator(capture)
     obs = {"marks": [], "text_only": True, "window": 7, "rect": (0, 0, 800, 600)}
     with _swap("screen_text", _fake_screen_text({"accept offer": (400, 300, 480, 320)})):
-        what, r = o._act({"action": "click", "find": "Accept offer"}, obs)
+        what, r = __import__("core.executor", fromlist=["x"]).run_one(o.executor, {"action": "click", "find": "Accept offer"}, obs, o._read_for)
     assert r["ok"] and shots == [1]
     assert calls[0][0] == "click_coords" and (calls[0][1]["x"], calls[0][1]["y"]) == (440, 310)
 

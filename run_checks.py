@@ -117,6 +117,23 @@ try:
                                  else os.path.join(os.path.expanduser("~"), ".eva", "checkpoints"))
 except Exception as _e:
     print(f"  (could not isolate the undo journal: {_e})")
+# The step gate (core/executor.py) refuses an action whose record has no "why". The scripted models in these
+# checks are scripts, not reasoners: their actions get a stated reason, as in tests/conftest.py. The checks never
+# read the person's real windows or clipboard, and never write the real score log.
+try:
+    from core import belief as _belief, operator as _op_gate, score as _score
+    _belief._read_windows, _belief._read_clipboard = (lambda: {}), (lambda: None)
+    _score.scores_path = lambda: ""
+    _one, _many = _op_gate.parse_action, _op_gate.parse_actions
+
+    def _why(a):
+        if isinstance(a, dict) and a.get("action") and not a.get("why"):
+            a["why"] = "scripted check step"
+        return a
+    _op_gate.parse_action = lambda raw: _why(_one(raw))
+    _op_gate.parse_actions = lambda raw, b=_op_gate.BATCH_MAX: (lambda e: (e[0], [_why(x) for x in e[1]]))(_many(raw, b))
+except Exception as _e:
+    print(f"  (could not set up the step gate for scripted checks: {_e})")
 for m in ["config", "logger", "system_tools", "scheduler", "vision",
           "browser_agent", "voice", "desktop_control"]:
     check(f"{m} imports", lambda m=m: __import__(m))
@@ -1751,7 +1768,7 @@ def she_checks_her_work_and_uses_tools_by_reason():
     o = _op.Operator(lambda n, a: pressed.append((n, a)) or {"ok": True}, lambda: None, lambda p, o: "",
                      wait_person=None, should_stop=lambda: False, take_notes=lambda: [], to_screen=None,
                      sleep=lambda s: None)
-    what, r = o._act({"action": "key", "keys": "backspace", "times": 5}, {"rect": (0, 0, 100, 100)})
+    what, r = __import__("core.executor", fromlist=["x"]).run_one(o.executor, {"action": "key", "keys": "backspace", "times": 5}, {"rect": (0, 0, 100, 100)}, o._read_for)
     assert what == "press backspace x5" and len([p for p in pressed if p[0] == "send_hotkey"]) == 5, (what, pressed)
     assert _op._near([415, 320], [427, 335]) and not _op._near([415, 320], [700, 320]), "nearby clicks are one spot"
     # the operator looks with thinking on (vision trial 2026-10-28: 6/6 boards vs 0/6 with it off)

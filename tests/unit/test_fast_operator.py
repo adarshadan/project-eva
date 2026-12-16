@@ -66,6 +66,7 @@ def make(pc, model, vision=None, **kw):
 
 
 # ---- parsing ----------------------------------------------------------------------------------------
+@pytest.mark.strict_records
 def test_parse_actions_reads_a_list_and_caps_it():
     raw = "<think>hmm</think>```json\n" + json.dumps({"see": "a form", "plan": ["submit"], "actions": [
         {"action": "click", "mark": 1}, {"action": "type", "text": "Adi"}, {"action": "key", "keys": "tab"},
@@ -75,6 +76,7 @@ def test_parse_actions_reads_a_list_and_caps_it():
     assert env["see"] == "a form" and env["plan"] == ["submit"]
 
 
+@pytest.mark.strict_records
 def test_parse_actions_accepts_one_action_and_drops_unknown_and_pixels():
     env, acts = op.parse_actions(json.dumps({"action": "click", "mark": "[3]", "point": [5, 5]}))
     assert acts == [{"action": "click", "mark": "[3]"}]
@@ -188,7 +190,7 @@ def test_ten_step_job_needs_far_fewer_model_calls_than_actions():
             state["n"] += 1
             pc.i = state["n"]
     pc = FakePC(screens, land)
-    batch = {"actions": [{"action": "key", "keys": "enter"} for _ in range(5)]}
+    batch = {"actions": [{"action": "key", "keys": "enter", "expect": "line"} for _ in range(5)]}
     model = FakeModel([batch, batch, {"actions": [{"action": "done", "say": "ten lines"}]}])
     o = make(pc, model)
     out = o.run("press enter ten times in notepad")
@@ -586,7 +588,7 @@ def test_text_already_in_the_field_is_not_typed_again_and_a_wrong_value_is_a_fai
     m["state"] = "value: Asansol"
     before = screen("Form", [m] + FORM[1:])
     o = make(FakePC([before]), FakeModel([]))
-    said, r = o._act({"action": "type", "mark": 1, "text": "asansol"}, before)
+    said, r = __import__("core.executor", fromlist=["x"]).run_one(o.executor, {"action": "type", "mark": 1, "text": "asansol"}, before, o._read_for)
     assert r.get("already") and "already holds" in said
     m2 = dict(m, state="value: Asansolx")
     after = screen("Form", [m2] + FORM[1:])

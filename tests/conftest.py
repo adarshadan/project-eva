@@ -40,3 +40,38 @@ def _stub_third_party():
 
 
 _stub_third_party()
+
+
+# ---- the step gate in tests ---------------------------------------------------------------------------------
+# Eva's operator refuses an action whose step record has no "why" (core/executor.py). The scripted models in
+# these tests are scripts, not reasoners: unless a test is marked strict_records, their actions get a stated
+# reason so the tests exercise what they were written for. Unit tests never read the real windows or clipboard.
+import pytest  # noqa: E402
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "strict_records: the scripted model's actions are NOT given a default why")
+
+
+@pytest.fixture(autouse=True)
+def _step_gate_for_scripts(request, monkeypatch):
+    try:
+        from core import belief, operator as op
+    except Exception:
+        yield
+        return
+    monkeypatch.setattr(belief, "_read_windows", lambda: {})
+    monkeypatch.setattr(belief, "_read_clipboard", lambda: None)
+    monkeypatch.setattr("core.score.scores_path", lambda: "")
+    monkeypatch.setitem(op._VISION_OUT, "until", 0.0)             # the session-wide vision cut-off, per test
+    if request.node.get_closest_marker("strict_records") is None:
+        one, many = op.parse_action, op.parse_actions
+
+        def _why(a):
+            if isinstance(a, dict) and a.get("action") and not a.get("why"):
+                a["why"] = "scripted test step"
+            return a
+
+        monkeypatch.setattr(op, "parse_action", lambda raw: _why(one(raw)))
+        monkeypatch.setattr(op, "parse_actions", lambda raw, b=op.BATCH_MAX: (lambda e: (e[0], [_why(x) for x in e[1]]))(many(raw, b)))
+    yield
