@@ -688,7 +688,7 @@ class Operator:
 
     def run(self, goal):
         goal = " ".join(str(goal or "").split())
-        self.score.job = goal
+        self.score.job = self.executor.goal = goal
         history, notes, steps = [], [], []
         unchanged, last_key, repeats = 0, None, 0
         text_first = bool(self.observe_text and self.decide_text)

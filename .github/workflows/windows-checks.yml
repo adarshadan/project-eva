@@ -23,9 +23,7 @@ jobs:
       - name: Lock matches requirements.txt
         run: python tools/lock_requirements.py --check
       - name: Known vulnerabilities in the locked packages
-        # reports only until the two major upgrades (Pillow 13, setuptools 84) are decided; then remove
-        # continue-on-error so a new advisory fails the build
-        continue-on-error: true
+        # a new advisory against any locked package fails the build
         run: |
           python -m pip install "pip-audit==2.*"
           python -m pip_audit -r requirements.lock --no-deps --progress-spinner off

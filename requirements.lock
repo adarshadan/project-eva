@@ -47,7 +47,7 @@ onnxruntime==1.32.0
 openai==3.8.0
 opencv-python==5.0.0.93
 packaging==26.4
-pillow==12.3.0
+pillow==13.0.0
 playsound==1.2.2
 playwright==1.62.0
 propcache==0.5.2
@@ -85,7 +85,7 @@ rich==15.0.0
 rpds-py==2026.9.1
 safetensors==0.8.0
 screeninfo==0.8.1
-setuptools==79.0.1
+setuptools==84.2.1
 shellingham==1.5.4
 shiboken6==6.11.2
 six==1.17.0

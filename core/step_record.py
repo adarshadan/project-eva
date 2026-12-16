@@ -29,7 +29,7 @@ _ALLOWED: dict[str, frozenset[str]] = {
 }
 
 # What an action may do beyond its expected change (pillar 4). A fixed list: code reasons over it.
-RISKS = ("none", "creates", "overwrites", "deletes", "pastes", "closes", "sends", "pays")
+RISKS = ("none", "creates", "overwrites", "deletes", "pastes", "closes", "sends", "pays", "runs")
 
 
 class StepError(RuntimeError):
