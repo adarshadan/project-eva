@@ -1202,7 +1202,9 @@ class Operator:
                 now = after
                 break                                   # another window came up: plan for it
             now = after
-        self._fresh = (self.belief.seq, now)               # the next step starts from this reading
+        # the next plan starts from this reading -- unless a step just failed: then read again, so a change that
+        # arrived late is seen and the step that caused it is not repeated
+        self._fresh = None if failed else (self.belief.seq, now)
         self._text_misses = 0 if progress else self._text_misses + 1
         if failed:
             self._recovering = (0 if progress else self._recovering) + 1

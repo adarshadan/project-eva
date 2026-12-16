@@ -126,17 +126,18 @@ def test_overwriting_work_eva_verified_is_refused():
     assert not e.validate(rec) and "overwritten" in rec.because and not acted
 
 
-def test_three_steps_without_a_prediction_then_the_fourth_is_refused():
+def test_three_blind_steps_then_the_fourth_is_refused():
+    """Blind: nothing predicted and nothing changed on screen."""
     e, belief, _, _, acted = rig()
     marks = [mark(k, "button", f"B{k}") for k in range(1, 8)]
     for k in range(4):
-        now = belief.read(obs(marks, texts=[f"t{k}"]))
+        now = belief.read(obs(marks, texts=["same"]))
         rec = e.draft({"action": "click", "mark": 1}, now, why="explore", expect=[{"change": "unknown"}], risk=["none"])
         ok = e.validate(rec)
         if k < 3:
             assert ok
             e.execute(rec)
-            e.close(rec, obs(marks, texts=[f"t{k + 1}"]))
+            e.close(rec, obs(marks, texts=["same"]))
         else:
             assert not ok and "without a prediction" in rec.because
     assert len(acted) == 3
@@ -507,3 +508,63 @@ def test_a_change_that_shows_late_is_waited_for_before_the_step_is_judged():
     o.score.path = ""
     out = o.run("enter one")
     assert out["ok"] and calls.count("click_coords") == 1 and o.executor.records[0].outcome == "match"
+
+
+def test_repeated_presses_on_the_same_control_all_land_in_one_plan_when_the_program_updates_late():
+    """Four presses of one button, each shown a few reads after the press: one model call to act, four presses,
+    no press repeated, and the next plan sees the final display (never a reading taken too early)."""
+    state = {"shown": 0, "pressed": 0, "lag": 0}
+
+    def screen():
+        return obs([mark(1, "button", "One"), mark(2, "text", f"Display is {'1' * state['shown'] or '0'}")] + FORM[2:],
+                   texts=["1" * state["shown"] or "0"])
+
+    def read():
+        if state["lag"]:
+            state["lag"] -= 1                                  # the program has not drawn the press yet
+        else:
+            state["shown"] = state["pressed"]
+        return screen()
+
+    def dispatch(tool, args):
+        if tool == "click_coords":
+            state["pressed"] += 1
+            state["lag"] = 2
+        return {"ok": True}
+    seen = []
+
+    def model(p, t):
+        seen.append(p)
+        return json.dumps([{"actions": [{"action": "click", "mark": 1, "why": "enter a digit"}] * 4},
+                           {"action": "done", "say": "1111 entered", "why": "finished"}][len(seen) - 1])
+    o = op.Operator(dispatch, lambda crop=None: {}, lambda p, o_: "{}", sleep=lambda s: None, observe_text=read,
+                    decide_text=model, belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    out = o.run("enter 1111")
+    assert out["ok"] and state["pressed"] == 4 and len(seen) == 2
+    assert "Display is 1111" in seen[1]                          # the next plan saw the real result
+
+
+
+def test_a_value_predicted_for_something_that_is_not_a_field_is_checked_as_words_on_screen():
+    b = Belief(read_windows=lambda: {}, read_clipboard=lambda: None)
+    before = b.read(obs([mark(1, "button", "One"), mark(2, "text", "Display is 0")], texts=["0"]))
+    act = {"action": "click", "mark": 1}
+    items = verify.normalize(act, before, [{"change": "value", "target": -1, "equals": "Display is 1"}])
+    assert items == [{"change": "visible", "text": "Display is 1", "loose": True, "exact": True}]
+    same = b.read(obs([mark(1, "button", "One"), mark(2, "text", "Display is 0")], texts=["0"]))
+    assert verify.check(items, act, before, same, b)[0] == "observed"         # never a match when nothing shows
+    shown = b.read(obs([mark(1, "button", "One"), mark(2, "text", "Display is 1")], texts=["1"]))
+    assert verify.check(items, act, before, shown, b)[0] == "match"
+
+
+def test_only_steps_that_predict_nothing_and_change_nothing_count_as_blind_exploration():
+    e, belief, _, _, _ = rig()
+    marks = [mark(k, "button", f"B{k}") for k in range(1, 8)]
+    for k in range(5):                                         # five unpredicted steps that each change the screen
+        now = belief.read(obs(marks, texts=[f"t{k}"]))
+        rec = e.draft({"action": "click", "mark": 1}, now, why="next", expect=None, risk=["none"])
+        assert e.validate(rec), rec.because
+        e.execute(rec)
+        e.close(rec, obs(marks, texts=[f"t{k + 1}"]))
+    assert e.score.unknown_run == 0

@@ -53,7 +53,10 @@ class Score:
         if record.outcome == "match":
             self.best_since_progress = self.total
         if record.author != "code":             # Eva's own refocus is not an exploratory guess
-            self.unknown_run = self.unknown_run + 1 if record.outcome == "observed" else 0
+            # blind exploration: a step that predicted nothing AND changed nothing. One that visibly changed the
+            # screen moved the job, even without a prediction, and resets the count
+            blind = record.outcome == "observed" and not (record.result or {}).get("screen_changed")
+            self.unknown_run = self.unknown_run + 1 if blind else 0
         if self.path:
             try:
                 os.makedirs(os.path.dirname(self.path), exist_ok=True)

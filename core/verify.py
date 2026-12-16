@@ -56,7 +56,13 @@ def normalize(act: dict, now: Reading, model_expect: object) -> list[dict]:
         if isinstance(e, str) and e.strip():
             items.append({"change": "visible", "text": e.strip()[:120], "loose": True})   # words, not a prediction
         elif isinstance(e, dict) and e.get("change") in KINDS:
-            items.append({k: v for k, v in e.items() if k in ("change", "target", "equals", "text", "title", "state")})
+            item = {k: v for k, v in e.items() if k in ("change", "target", "equals", "text", "title", "state")}
+            m = _mark(now, item.get("target")) if item["change"] == "value" else None
+            if item["change"] == "value" and (m is None or str(m.get("role") or "").lower() not in INPUT_ROLES):
+                # a value predicted for something that is not a readable field (a display, a label, no control):
+                # what can be checked is whether those words show
+                item = {"change": "visible", "text": str(item.get("equals") or "")[:120], "loose": True, "exact": True}
+            items.append(item)
     kind = act.get("action")
     target = _mark(now, act.get("mark"))
     if kind == "type" and target and str(target.get("role") or "").lower() in INPUT_ROLES and not act.get("enter"):
@@ -83,6 +89,13 @@ def normalize(act: dict, now: Reading, model_expect: object) -> list[dict]:
         items = [{"change": "window", "handle": int(act["handle"]), "state": desk.WINDOW_OPS[act["op"]][1],
                   "args": {k: act[k] for k in ("x", "y", "w", "h") if k in act}}]
     return items or [{"change": "unknown"}]
+
+
+def _shown_exactly(text: str, r: Reading) -> bool:
+    """The whole text appears as written in one of the window's texts, control names or values."""
+    want = _norm(text).lower()
+    pool = [r.title] + list(r.texts) + [str(m.get("name") or "") for m in r.obs.get("marks") or []] + list(r.values.values())
+    return bool(want) and any(want in _norm(p).lower() for p in pool)
 
 
 def _seen(words: str, r: Reading) -> bool:
@@ -124,7 +137,8 @@ def check(items: list[dict], act: dict, before: Reading, after: Reading, belief:
     if "none" in kinds and (d.values or d.window_changed or d.new_windows):
         return "surprise", "something changed where nothing should have", d
 
-    loose_seen = any(i.get("loose") and _seen(str(i.get("text") or ""), after) for i in items)
+    loose_seen = any(i.get("loose") and (_shown_exactly(str(i.get("text") or ""), after) if i.get("exact")
+                                         else _seen(str(i.get("text") or ""), after)) for i in items)
     hard = [i for i in items if i["change"] not in ("unknown", "none") and not i.get("soft") and not i.get("loose")]
     for i in hard:
         c = i["change"]

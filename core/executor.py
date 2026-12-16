@@ -167,8 +167,8 @@ class Executor:
             rec.code_risk, reason = code_risk(rec.action, rec.now, self.belief, self.goal)
             if not reason and rec.author == "model" and all(i["change"] == "unknown" for i in rec.expect) \
                     and self.score.unknown_run >= MAX_UNKNOWN_IN_A_ROW and self.strict_prediction(rec.now):
-                reason = (f"{MAX_UNKNOWN_IN_A_ROW} steps in a row without a prediction -- say exactly what will "
-                          "change (expect), or ask the person")
+                reason = (f"{MAX_UNKNOWN_IN_A_ROW} steps in a row without a prediction changed nothing -- say "
+                          "exactly what will change (expect), or ask the person")
         if reason:
             rec.move(REFUSED)
             rec.outcome, rec.because = "refused", reason
@@ -231,7 +231,8 @@ class Executor:
             after = self.belief.read(after_obs)
             if rec.action.get("action") == "type" and "clip" in str(rec.result.get("method") or ""):
                 self.belief.clipboard_set_by_eva = after.clipboard      # the typing tool pasted Eva's own text
-            outcome, words, _ = verify.check(rec.expect, rec.action, rec.now, after, self.belief)
+            outcome, words, d = verify.check(rec.expect, rec.action, rec.now, after, self.belief)
+            rec.result = dict(rec.result, screen_changed=not d.nothing)   # for the exploration count (score.py)
             if outcome == "match":
                 for i in rec.expect:
                     if i["change"] == "value":
