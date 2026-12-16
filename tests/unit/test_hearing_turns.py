@@ -265,3 +265,31 @@ def test_a_rest_that_starts_too_late_is_its_own_turn(ear):
     assert ear.hear(phrase("could you", t0=1.0, seconds=1.0, arrived=4.0)) == []
     t = ear.hear(phrase("open the calendar", t0=2.0 + H.JOIN_SECONDS + 1.0, arrived=12.0))
     assert [x.text for x in t] == ["could you", "open the calendar"]
+
+
+def test_the_soft_start_of_the_next_word_is_not_thrown_away():
+    """The quiet after a phrase can already hold the next word's soft start: it is the next run-up."""
+    ep = voice.Endpointer(SR, 2, 1024, 100, pause=1.3, short_pause=1.3, tail=0.5, adapt=False)
+    chunk = lambda v: (np.ones(1024) * v).astype(np.int16).tobytes()    # noqa: E731
+    seq = [chunk(1000)] * 30 + [chunk(0)] * 15 + [chunk(60)] * 6 + [chunk(1000)] * 20 + [chunk(0)] * 30
+    out = [got for b in seq if (got := ep.feed(b))]
+    assert len(out) == 2
+    second = np.frombuffer(out[1], np.int16)
+    assert (second == 60).sum() >= 1024 * 3, "the soft start (below the gate) opens the second phrase"
+
+
+def test_a_one_word_phrase_is_not_judged_faint_by_its_silence():
+    ep = voice.Endpointer(SR, 2, 1024, 12, adapt=False)
+    ep.voice_level = 334.0
+    chunk = lambda v: (np.ones(1024) * v).astype(np.int16).tobytes()    # noqa: E731
+    seq = [chunk(4)] * 20 + [chunk(300), chunk(1200), chunk(2100), chunk(320)] + [chunk(4)] * 40
+    out = [got for b in seq if (got := ep.feed(b))]
+    assert len(out) == 1 and ep.dropped_faint == 0
+
+
+def test_key_clicks_do_not_hold_a_phrase_open():
+    ep = voice.Endpointer(SR, 2, 1024, 50, adapt=False, pause=1.3, limit=20.0)
+    chunk = lambda v: (np.ones(1024) * v).astype(np.int16).tobytes()    # noqa: E731
+    seq = [chunk(1500)] * 20 + ([chunk(400)] + [chunk(5)] * 2) * 40       # speech, then a click every 0.19 s
+    ends = [i for i, b in enumerate(seq) if ep.feed(b)]
+    assert ends and ends[0] < 20 + 30, "the phrase ends on its pause, not at the limit"

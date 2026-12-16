@@ -624,6 +624,7 @@ class Endpointer:
 
     def _reset(self):
         self.frames, self.loud, self.silent, self.speech, self.active = [], 0, 0, 0.0, False
+        self._was_loud = True
         self.levels = []
         self._pause_asked = False
         self._turn_req = None
@@ -646,7 +647,10 @@ class Endpointer:
         return float(v[min(len(v) - 1, int(len(v) * 0.9))])
 
     def _finish(self, out, speech, rule=None):
-        level = self.loudness(self.levels)
+        # 2026-12-16 (hearing test set): over ALL chunks, a one-word phrase's loudness was its run-up's
+        # silence ("stop" measured 18 against a voice of 334) and it was dropped as faint. Its speech counts.
+        heard = [v for v in self.levels if v > self._gate() * 0.75]
+        level = self.loudness(heard or self.levels)
         extra = {}
         if self.turn is not None:
             extra = {"turn_pauses": self._turn_asked_count, "turn_probs": list(self._turn_probs),
@@ -665,7 +669,16 @@ class Endpointer:
     def _finish_phrase(self, rule=None):
         keep = len(self.frames) - self.silent + self.tail_n
         out, speech = b"".join(self.frames[:keep]), self.speech
-        return self._finish(out, speech, rule=rule)
+        # 2026-12-16 (hearing test set): the "silence" after a phrase can already hold the soft start of the
+        # next word (below the gate, above nothing). It was thrown away, so the next phrase began without it
+        # ("did" heard as "id"). It is now the next phrase's run-up.
+        rest = self.frames[keep:]
+        rest_e = self.levels[len(self.levels) - len(rest):] if rest and len(self.levels) >= len(rest) else []
+        got = self._finish(out, speech, rule=rule)
+        for b, e in zip(rest[-self.ring.maxlen:], (rest_e or [0.0] * len(rest))[-self.ring.maxlen:]):
+            self.ring.append(b)
+            self.ring_e.append(e)
+        return got
 
     def _start_turn_check(self):
         with self._turn_workers_lock:
@@ -734,8 +747,11 @@ class Endpointer:
             return None
         self.frames.append(buf)
         self.levels.append(e)
-        if e > self._gate() * 0.75:                      # hysteresis: trailing-off words still count
-            self.speech += self.sec
+        loud = e > self._gate() * 0.75                   # hysteresis: trailing-off words still count
+        # A sound must last two chunks (~0.13 s, shorter than any syllable) to keep a phrase open: one key
+        # click after another kept a phrase open until the limit (2026-12-16, hearing test set).
+        if loud and self._was_loud:
+            self.speech += self.sec * (2 if self.silent else 1)
             self.silent = 0
             if self._pause_asked:
                 self._pause_asked = False
@@ -743,6 +759,7 @@ class Endpointer:
                 self._turn_decision = None
         else:
             self.silent += 1
+        self._was_loud = loud
         needed = self.short_pause if self.speech < self.short_speech else self.pause
         old_rule = "short_pause" if self.speech < self.short_speech else "pause"
         if self.turn is not None:
