@@ -7,7 +7,10 @@ microphone (or a file, in tests) → capture (`voice._ContinuousListener` + `End
 `core/hearing_turns.Ear` → turns that reach her brain (`Runtime.submit`), and overheard lines kept as context.
 
 ## 1. Words are not cut
-- The run-up before a phrase stays (1 s pre-roll).
+- The run-up before a phrase stays (1 s pre-roll). The quiet after a phrase becomes the next phrase's run-up, since
+  it can already hold the soft start of the next word.
+- A phrase's loudness is measured on its speech, not its silence, so a one-word command is not dropped as faint.
+- A sound must last about 0.13 s to keep a phrase open, so key clicks do not hold one open until the limit.
 - The phrase limit no longer cuts mid-word. At the limit, the phrase is split at the quietest point of its last
   2 s, and the next piece is marked as the same turn, so the pieces reach her as one request.
 - A phrase that stops mid-sentence ("can you", "remind me to") waits a moment for the rest (as before), and the
