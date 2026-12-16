@@ -291,7 +291,7 @@ def test_a_dialog_the_job_opened_is_worked_in_not_pushed_back():
                        {"actions": [{"action": "done", "say": "saved"}]}])
     make(pc, model).run("save it as test.txt")
     assert not [a for t, a in pc.calls if t == "focus_window" and a.get("window_handle") == 100]
-    assert ("type_text", {"text": "test.txt", "window_handle": 200}) in pc.calls
+    assert ("type_text", {"text": "test.txt", "window_handle": 200, "verify": False}) in pc.calls
 
 
 def test_every_control_is_listed_not_just_the_first_70():

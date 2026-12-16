@@ -304,3 +304,27 @@ def test_the_pillar_modules_name_no_app_or_game():
         code = re.sub(r'""".*?"""', "", src, flags=re.S)        # history in docstrings may name the scenario
         code = "\n".join(line.split("#", 1)[0] for line in code.splitlines())
         assert not names.search(code), (mod, names.search(code).group(0))
+
+
+# ---- speed: the checked path does not make the tools wait and look for themselves --------------------------
+def test_a_step_on_the_control_list_clicks_and_types_quickly_because_the_executor_checks_it():
+    screens = [obs([mark(1, "field", "Name", state="value: "), mark(2, "button", "OK")] + FORM[2:]),
+               obs([mark(1, "field", "Name", state="value: Ann"), mark(2, "button", "OK")] + FORM[2:])]
+    pc = PC(screens)
+    replies = [{"actions": [{"action": "type", "mark": 1, "text": "Ann", "why": "name"}]},
+               {"action": "done", "say": "typed", "why": "finished"}]
+    o = op.Operator(pc.dispatch, lambda crop=None: {}, lambda p, o_: "{}", sleep=lambda s: None,
+                    observe_text=pc.read, decide_text=lambda p, t: json.dumps(replies.pop(0)),
+                    belief=Belief(read_windows=lambda: {}, read_clipboard=lambda: None))
+    o.score.path = ""
+    o.run("type the name")
+    clicks = [a for t, a in pc.calls if t == "click_coords"]
+    types = [a for t, a in pc.calls if t == "type_text"]
+    assert clicks and all(a.get("quick") for a in clicks)
+    assert types and all(a.get("verify") is False for a in types)
+    assert o.executor.records[0].outcome == "match"           # checked by the executor, exactly
+
+
+def test_a_step_decided_from_a_picture_keeps_the_tools_own_screen_check():
+    assert op._checked_after({"marks": []}) and not op._checked_after({"b64": "x", "marks": []})
+    assert not op._checked_after({"grid": {"cols": 10}, "marks": []})

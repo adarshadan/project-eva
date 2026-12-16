@@ -194,7 +194,9 @@ for _name, _fn, _verb, _desc in (
         ("double_click_coords", dc.double_click_coords, "Double-click", "Double-click at a screen position.")):
     register(_name, _desc + " Only when ui_tree has no usable element. screen_changed=false in the result "
              "means it probably missed.",
-             {"x": INT(), "y": INT(), "reason_no_element": _WHY}, ["x", "y", "reason_no_element"],
+             dict({"x": INT(), "y": INT(), "reason_no_element": _WHY},
+                  **({"quick": BOOL("The caller checks the screen itself right after: no glide, no wait.")}
+                     if _name == "click_coords" else {})), ["x", "y", "reason_no_element"],
              surface=S.SCREEN, effect=E.INTERACT, fn=_fn, deadline=20,
              verb="reach", locus="coords", approach="walk", recordable=True,
              record_step=(lambda n: (lambda a: {"type": n, "x": a["x"], "y": a["y"]}))(_name))
@@ -214,7 +216,9 @@ register("move_mouse", "Move the cursor without clicking (hover a menu or toolti
          surface=S.SCREEN, effect=E.INTERACT, fn=dc.move_mouse, deadline=15,
          verb="point", locus="coords", approach="walk")
 register("type_text", "Type text into a window. Always pass window_handle so the typing can be verified.",
-         {"text": STR(), "window_handle": HANDLE}, ["text"],
+         {"text": STR(), "window_handle": HANDLE,
+          "verify": BOOL("Read the window back afterwards (default true). False only when the caller checks "
+                         "the field itself right after.")}, ["text"],
          surface=S.SCREEN, effect=E.INTERACT, fn=dc.type_text, deadline=60,
          verb="type", locus="foreground", approach="gaze", recordable=True, describe=lambda a: "Typing",
          record_step=lambda a: {"type": "type_text", "text": a["text"]})

@@ -1071,13 +1071,19 @@ def _click_result(before_hash):
     return res
 
 
-def click_coords(x: int, y: int, reason_no_element: str):
+def click_coords(x: int, y: int, reason_no_element: str, quick: bool = False):
     """Fallback only -- used when ui_tree returned no usable element
-    (custom-rendered canvas, game, remote-desktop window)."""
+    (custom-rendered canvas, game, remote-desktop window).
+    quick: the caller reads the screen itself right after and checks the step against its prediction
+    (core/executor.py), so no glide, no 0.7 s wait and no before/after screenshots (1.4 s -> ~0.05 s)."""
     x, y = _safe_point(x, y)
     blocked = _clear_point(x, y)
     if blocked:
         return blocked
+    if quick:
+        pyautogui.moveTo(x, y)
+        pyautogui.click()
+        return {"ok": True, "delivered": True, "verified": False, "note": "checked by the caller"}
     before = screen_snapshot()
     pyautogui.moveTo(x, y, duration=0.25)  # visible glide -- she moves like a person, not a teleport
     pyautogui.click()

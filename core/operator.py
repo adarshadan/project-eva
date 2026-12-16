@@ -579,6 +579,13 @@ def off_goal(act, obs, goal, plan=()):
     return str(m.get("name") or "")
 
 
+def _checked_after(obs):
+    """A step on the control-list route: the executor reads the controls right after and checks the step
+    against its prediction, so the tools need not wait and take screenshots to check it themselves. A step
+    decided from a picture keeps the tools' own before/after screen comparison."""
+    return isinstance(obs, dict) and not obs.get("b64") and obs.get("image") is None and not obs.get("grid")
+
+
 VISION_OUT_SECONDS = 600            # after the vision model failed twice, skip it this long (any job)
 _VISION_OUT = {"until": 0.0}
 
@@ -1314,7 +1321,10 @@ class Operator:
                 return f"{kind} (no box or point given)", {"ok": False, "error": "say which box to click"}
             tool = {"click": "click_coords", "double_click": "double_click_coords",
                     "right_click": "right_click_coords"}[kind]
-            r = self.dispatch(tool, {"x": where[0], "y": where[1], "reason_no_element": f"operator: {label}"})
+            args = {"x": where[0], "y": where[1], "reason_no_element": f"operator: {label}"}
+            if tool == "click_coords" and _checked_after(obs):
+                args["quick"] = True
+            r = self.dispatch(tool, args)
             return f"{kind.replace('_', '-')} {label}", r
         if kind == "type":
             text = str(act.get("text") or "")
@@ -1328,8 +1338,9 @@ class Operator:
                 # read before acting: the field already holds it -- typing again would only double it
                 return f"{label} already holds {text[:40]!r}: not typed again", {"ok": True, "already": True}
             if where is not None:
-                r = self.dispatch("click_coords", {"x": where[0], "y": where[1],
-                                                   "reason_no_element": f"operator: focus {label}"})
+                r = self.dispatch("click_coords", dict({"x": where[0], "y": where[1],
+                                                        "reason_no_element": f"operator: focus {label}"},
+                                                       **({"quick": True} if _checked_after(obs) else {})))
                 if r.get("denied") or (r.get("error") and not r.get("ok")):
                     return f"click {label} to type", r
                 self.sleep(0.25)
@@ -1340,6 +1351,8 @@ class Operator:
             args = {"text": text}
             if window:
                 args["window_handle"] = window
+            if _checked_after(obs):
+                args["verify"] = False             # the executor reads the field back exactly (core/verify.py)
             r = self.dispatch("type_text", args)
             if act.get("enter") and (r.get("ok") or not r.get("error")):
                 self.dispatch("send_hotkey", {"keys": "enter", **({"window_handle": window} if window else {})})
