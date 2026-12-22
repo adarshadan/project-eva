@@ -22,12 +22,30 @@ jobs:
           python -m pip install -r requirements.lock
       - name: Lock matches requirements.txt
         run: python tools/lock_requirements.py --check
-      - name: Known vulnerabilities in the locked packages
-        # a new advisory against any locked package fails the build
-        run: |
-          python -m pip install "pip-audit==2.*"
-          python -m pip_audit -r requirements.lock --no-deps --progress-spinner off
       - name: Run checks
         run: python run_checks.py
       - name: Soak (2,000 turns through the real pipeline)
         run: python tools/soak_test.py --turns 2000
+
+  # A job of its own: on 22 Dec 2026 two new advisories failed this step and every test after it was skipped.
+  # It still turns the run red; it can no longer hide whether Eva works.
+  vulnerabilities:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Known vulnerabilities in the locked packages
+        # A new advisory against any locked package fails this job. One exception, by its exact number:
+        #   CVE-2026-137940 (Pillow 13.0.0; no fixed release on 22 Dec 2026). Dividing by -1 with Pillow's ImageMath
+        #   on a crafted 32-bit TIFF ends the program; nothing can be read or run through it. Eva never uses
+        #   ImageMath, neither on her screenshots nor on files the person opens.
+        #   REMOVE the exception and update Pillow as soon as a fixed release is out.
+        run: |
+          python -m pip install "pip-audit==2.*"
+          python -m pip_audit -r requirements.lock --no-deps --progress-spinner off --ignore-vuln CVE-2026-137940
+      - name: The accepted advisory, kept in sight
+        if: always()
+        run: echo "::warning file=requirements.lock,title=Pillow CVE-2026-137940 accepted for now::No fixed Pillow release on 22 Dec 2026. Eva does not use ImageMath, the part affected. Remove the exception in windows-checks.yml once Pillow is fixed."
