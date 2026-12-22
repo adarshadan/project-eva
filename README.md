@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-4a4685" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-4a4685" alt="Python 3.10 or newer">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-4a4685" alt="Python 3.11 or newer">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-b0578f" alt="Apache 2.0 licence"></a>
 </p>
 
@@ -57,7 +57,7 @@ She has 148 built-in tools, and a library of 479 skills to look things up in.
 
 ## Get started
 
-You need Windows 10 or 11, [Python 3.10+](https://www.python.org/downloads/), a microphone, and a
+You need Windows 10 or 11, [Python 3.11+](https://www.python.org/downloads/), a microphone, and a
 free API key from [build.nvidia.com](https://build.nvidia.com).
 
 **1. Get the code**
