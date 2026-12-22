@@ -45,7 +45,7 @@ import providers
 
 import config
 import desktop_control as dc
-from logger import get_logger
+from logger import Rest, get_logger
 
 log = get_logger(__name__)
 
@@ -210,6 +210,9 @@ def _grab_screen(crop=None):
 
 # ---- asking the model --------------------------------------------------------------------
 _UNAVAILABLE = set()                   # models that answered 404 / 410 this session
+_resting = {}                          # model -> until when it is left alone after being busy (time.monotonic)
+_rests = {}                            # model -> logger.Rest: longer each time it fails again
+VISION_REST_SECONDS = 45
 _NO_THINK = {}                         # model -> False once it refused the "thinking off" switch
 
 
@@ -246,7 +249,13 @@ def _ask(prompt: str, b64: str, max_tokens: int = 1024, deadline: float = None, 
     Sets _tls.model (whose coordinate convention applies)."""
     deadline = deadline or (time.monotonic() + LOCATE_BUDGET)
     last = None
+    # 2026-12-22 14:29: every eye was down, and one finished "Save" cost two minutes of asking them all, twice over.
+    now = time.monotonic()
+    if not only_model and models() and all(_resting.get(m, 0) > now for m in models()):
+        raise TimeoutError("the vision service is busy (503) and was asked a moment ago")
     for model in ([only_model] if only_model else models()):
+        if not only_model and _resting.get(model, 0) > now:
+            continue
         for attempt in range(2):
             left = deadline - time.monotonic()
             if left < 3:
@@ -271,6 +280,8 @@ def _ask(prompt: str, b64: str, max_tokens: int = 1024, deadline: float = None, 
                 resp = (_client or providers.client(model, timeout=REQUEST_TIMEOUT, max_retries=0)
                         ).chat.completions.create(**kw)
                 _tls.model = model
+                _resting.pop(model, None)
+                _rests.pop(model, None)
                 text = (resp.choices[0].message.content or "").strip()
                 return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
             except Exception as e:
@@ -284,11 +295,13 @@ def _ask(prompt: str, b64: str, max_tokens: int = 1024, deadline: float = None, 
                               + ("trying the next one" if models() else "no vision model left"))
                     break
                 if _busy_error(e):
-                    if attempt == 0 and deadline - time.monotonic() > 10:
+                    silent = "timed out" in str(e).lower()          # it had 25 s already: no second time
+                    if attempt == 0 and not silent and deadline - time.monotonic() > 10:
                         log.info(f"Vision service busy ({str(e)[:80]}) -- retrying in 1.5 s")
                         time.sleep(1.5)
                         continue
                     log.info(f"Vision model {model} still busy -- trying the next model")
+                    _resting[model] = time.monotonic() + _rests.setdefault(model, Rest()).failed(VISION_REST_SECONDS)
                     break
                 raise
     if last is not None:

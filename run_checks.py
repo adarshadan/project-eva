@@ -838,7 +838,7 @@ def finding_things_and_hearing_right():
         assert getattr(vision._client, "max_retries", 0) == 0 or not hasattr(vision._client, "max_retries")
         vision._ask = saved["ask"]
         config_mod.VISION_FALLBACK_MODELS = ("fallback-a", "fallback-b")
-        vision._UNAVAILABLE.clear()
+        vision._UNAVAILABLE.clear(); vision._resting.clear()
         vision._NO_THINK.clear()
         log_ = []
 
@@ -890,7 +890,7 @@ def finding_things_and_hearing_right():
         vision.dc.screenshot, vision._ask, screen_text.ocr_words = saved["screenshot"], saved["ask"], saved["ocr"]
         vision._client, vision.calibrate_in_background = saved["client"], saved["calib"]
         config_mod.VISION_FALLBACK_MODELS = tuple(saved["models"])
-        vision._UNAVAILABLE.clear()
+        vision._UNAVAILABLE.clear(); vision._resting.clear()
         vision.AVATAR_RECT[0] = None
         vision.clear_cache()
         for n in [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]:

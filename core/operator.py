@@ -615,7 +615,9 @@ def local_check(act, before, after):
         checked = typed_check(act, before, after)
         if checked:
             return checked
-    expect = str(act.get("expect") or "").strip()
+    # words expected on screen; a prediction in fields ({"change": "window_closes"}) is judged by core/verify.py
+    expect = act.get("expect") if isinstance(act.get("expect"), str) else ""
+    expect = expect.strip()
     moved = (before or {}).get("fp") != after.get("fp") or (before or {}).get("window") != after.get("window")
     if expect and expected_seen(expect, after) and (moved or not expected_seen(expect, before)):
         return "confirmed", f"confirmed: '{expect[:60]}' is on screen"
@@ -1160,7 +1162,9 @@ class Operator:
                 verdict, said = local_check(act, now, after)
                 if outcome == "missed":
                     verdict, said = "unchanged", f"NOT as predicted: {words}"
-                elif outcome == "match" and verdict in ("unknown", "unchanged"):
+                elif outcome == "match" and verdict != "confirmed":
+                    # "changed" too: a Save that closed its dialog as predicted was told to her as "not confirmed", and she
+                    # saved the same file three times (2026-12-22 14:28-14:33)
                     verdict, said = "confirmed", f"as predicted ({words})"
                 if kind in ("click", "double_click", "right_click") and (now or {}).get("image") is not None:
                     # a locally read screen (no controls to compare): did the picture change where it landed?

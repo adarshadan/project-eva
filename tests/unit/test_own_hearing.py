@@ -195,3 +195,25 @@ def test_stop_reaches_a_screen_step_that_is_waiting_for_the_model():
     from core.agent import Agent
     src = inspect.getsource(Agent.operate)
     assert src.index("llm.set_abort(lambda") < src.index("o.run(goal)") < src.index("llm.set_abort(None)")
+
+
+def test_eyes_that_are_down_are_not_asked_again_at_once(monkeypatch):
+    """2026-12-22 14:29: 503 from every vision model, a 25 s silence asked twice, and all of it again a moment later."""
+    import types as t
+    import vision
+    asked = []
+
+    def create(model=None, **k):
+        asked.append(model)
+        raise RuntimeError("Request timed out." if "silent" in model else "503 Service Unavailable")
+    monkeypatch.setattr(vision, "_client", t.SimpleNamespace(chat=t.SimpleNamespace(completions=t.SimpleNamespace(create=create))))
+    monkeypatch.setattr(vision, "_resting", {})
+    monkeypatch.setattr(vision, "_rests", {})
+    monkeypatch.setattr(vision.time, "sleep", lambda s: None)
+    monkeypatch.setattr(config, "VISION_MODEL_ID", "nvidia/busy")
+    monkeypatch.setattr(config, "VISION_FALLBACK_MODELS", ("nvidia/silent",))
+    for _ in range(3):
+        with pytest.raises(Exception) as e:
+            vision._ask("q", "b64")
+        assert vision._busy_error(e.value)
+    assert asked == ["nvidia/busy", "nvidia/busy", "nvidia/silent"] or asked == ["busy", "busy", "silent"], asked

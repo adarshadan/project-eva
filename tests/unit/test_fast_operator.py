@@ -636,3 +636,19 @@ def test_a_click_that_only_leads_to_typing_is_not_judged_alone(nxt):
                            + [{"action": "stuck", "say": "enough"}] * 6))
     o.run("save it")
     assert any(t in ("type_text", "send_hotkey", "type_into", "press_key") for t, _ in pc.calls), pc.calls
+
+
+def test_a_prediction_that_came_true_is_told_as_confirmed():
+    """2026-12-22 14:28: Save closed its dialog exactly as predicted; the history said "not confirmed"."""
+    dlg = screen("Save as", [mark(1, "combo box", "File name:", 200, 100), mark(2, "button", "Save", 200, 200)] + FORM[2:], window=7)
+    done = screen("list.txt - Notepad", FORM, window=100)
+
+    def act(pc, tool, args):
+        pc.i = 1
+    pc = FakePC([dlg, done], act)
+    m = FakeModel([{"actions": [{"action": "click", "mark": 2, "expect": [{"change": "window_closes"}]}]},
+                   {"action": "done", "say": "saved"}])
+    o = make(pc, m)
+    r = o.run("save it")
+    told = m.asked[1][1]
+    assert r["ok"] and "as predicted" in told and "not confirmed" not in told.split("GOAL")[-1], told[-900:]
