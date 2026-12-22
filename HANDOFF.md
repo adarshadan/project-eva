@@ -1917,3 +1917,26 @@ Generic replacements:
 - A video's words: `video_transcript` reads the caption tracks any page publishes (WebVTT, SRT, TTML,
   timed-text XML); with none, play it and `listen_internal_audio`.
 - Long replies as a file (`LONG_REPLY_TARGET = "file"`) open in the person's own app for .txt files.
+
+## A conversation as it happens (2026-12-22)
+
+The Director: "we keep on fixing things without actually making something impactful". Traced from the moment he
+speaks to the moment she responds: everything happened AFTER a phrase was over. Three changes, one loop:
+
+- **She gives way at once.** `core/floor.py` compares each microphone chunk with what she is playing and how loudly
+  that comes back; sound beyond it for 0.25 s stops her voice. Before, she talked on until he had finished, 1.3 s of
+  silence had passed and the phrase was recognised. What was said decides the rest (`core/speaker.py`): words for
+  her drop the line (and the model is told how much of it he heard); a cough, somebody else, or "mm-hm" and she
+  picks the line up about two words back. After stopping for nothing she measures her echo afresh.
+- **She talks while she is still thinking.** `core/live_reply.py` says a reply's first two sentences as the model
+  writes them. Claims ("I've opened it"), planning, code, lists and stage directions are never said early: they
+  still go through the checks in `core/agent.py`.
+- **She is there while he talks.** `voice.on_person` reports start / pause / over / end / nothing as they happen;
+  `eva_app/conversation.py` turns them into attention, a nod at a breath, and a thinking pose.
+
+Switches: `BARGE_IN_LIVE`, `SPEAK_WHILE_THINKING` (both True). Tests: `tests/unit/test_live_conversation.py`, incl.
+the real capture loop, ear, speaker and runtime together in real time on simulated sound.
+Measured in simulation: silent 0.21 s after he starts talking; first sound 2.03 s -> 0.66 s on a two-second reply.
+**Not verified: his microphone, earbuds and speakers, the real voice service, how her body looks doing it.**
+If she stops for no reason, look in eva.log for "Somebody is talking over her" and raise `MARGIN` in core/floor.py.
+With the backup Edge voice her own sound is unknown, so she gives way only after the phrase, as before.

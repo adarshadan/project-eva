@@ -487,6 +487,8 @@ WEB_READER = "jina"
 # Speaking over Eva (two words or more that are not her own) stops her speech
 # and is taken as your next request. False = only "stop" interrupts her.
 BARGE_IN = True
+BARGE_IN_LIVE = True        # she stops the moment somebody talks over her, not after the phrase (core/floor.py)
+SPEAK_WHILE_THINKING = True # she says a reply's opening while the rest is still being written (core/live_reply.py)
 
 # --- Replies (2026-10-10, 2026-10-11) -----------------------------------------
 # A reply longer than this many characters is not spoken in full: she says one

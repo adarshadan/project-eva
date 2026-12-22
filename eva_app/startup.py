@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESTART_EXIT_CODE = 75        # run.bat: "start me again"
 
 CORE_MODULES = ("core.registry", "core.effects", "core.toolset", "core.agent", "core.runtime", "core.workers",
-                "core.speaker", "core.feeling", "stt_nvidia", "tts_nvidia", "core.llm", "core.prompt", "core.presence_impl", "core.gui",
+                "core.speaker", "core.floor", "core.live_reply", "core.feeling", "stt_nvidia", "tts_nvidia", "core.llm", "core.prompt", "core.presence_impl", "core.gui",
                 "core.skills", "core.learning", "core.connections", "core.web_reach", "core.checkpoints", "core.activity",
                 "core.elevation", "core.longform", "crash_probe", "media", "render_setup", "chat_ui", "chat_store",
                 "capabilities", "permissions", "finance_guard", "system_guard", "providers", "command_policy", "audit", "memory",
@@ -23,7 +23,7 @@ CORE_MODULES = ("core.registry", "core.effects", "core.toolset", "core.agent", "
                 "everyday_tools", "file_index", "coder", "avatar_ui", "deadline", "app_resolver", "onboarding", "welcome_ui",
                 "core.task_card",
                 "eva_app.context", "eva_app.status", "eva_app.brain", "eva_app.helpers", "eva_app.activities",
-                "eva_app.browser", "eva_app.mic", "eva_app.housekeeping", "eva_app.reach", "eva_app.lifecycle",
+                "eva_app.browser", "eva_app.mic", "eva_app.conversation", "eva_app.housekeeping", "eva_app.reach", "eva_app.lifecycle",
                 "eva_app.tray", "eva_app.own_windows", "eva_app.schedule", "eva_app.life",
                 "eva_app.welcome")
 

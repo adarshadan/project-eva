@@ -220,6 +220,8 @@ def stop_speaking() -> bool:
             return False
         _play_proc["stopped"] = True
         _play_proc["p"] = None      # killed; the next call respawns it
+    if _ear["ear"] is not None:
+        _ear["ear"].eva.stopped(time.monotonic())     # the rest of the line was never heard
     try:
         proc.kill()
     except Exception as e:
@@ -877,6 +879,78 @@ class VoiceLevel:
 _voice_level = {"vl": None}
 
 
+# ---- the person, moment by moment (2026-12-22) -------------------------------------------------------------
+# Everything used to happen after a phrase was over and recognised. These moments are reported as they happen:
+#   "start"    the person has begun to speak (she is silent)      -> she looks up and attends
+#   "pause"    a breath inside a longer phrase                    -> a small nod
+#   "over"     somebody is talking over her (core/floor.py)       -> she stops talking, at once
+#   "end"      the phrase is over, not recognised yet             -> she is thinking about it
+#   "nothing"  it held no words for her                           -> she carries on
+_moments = {"hooks": [], "active": False, "pending": 0, "lock": threading.Lock()}
+ATTEND_AFTER = 0.3           # seconds of speech before she looks up: not for every bump
+NOD_AFTER, NOD_PAUSE, NOD_EVERY = 1.5, 0.35, 4.0
+
+
+def on_person(fn):
+    """fn(moment) on the capture or the recognition thread; must be quick."""
+    _moments["hooks"].append(fn)
+
+
+def _moment(kind):
+    for fn in list(_moments["hooks"]):
+        try:
+            fn(kind)
+        except Exception:
+            log.exception(f"A person-moment hook failed ({kind})")
+
+
+def person_speaking() -> bool:
+    """A phrase is being said, or was said and is still being recognised."""
+    with _moments["lock"]:
+        return _moments["active"] or _moments["pending"] > 0
+
+
+class _MomentWatch:
+    """Turns the endpointer's state, chunk by chunk, into the moments above. One per capture."""
+
+    def __init__(self, chunk_seconds):
+        from core.floor import FloorWatch
+        self.sec = chunk_seconds
+        self.floor = FloorWatch(chunk_seconds)
+        self.attended, self.nodded, self.was_speaking, self.yielded = False, 0.0, False, False
+
+    def step(self, ep, level, now, speaking, her_level):
+        with _moments["lock"]:
+            _moments["active"] = ep.active
+        if speaking:
+            if not self.was_speaking:
+                self.floor.quiet()
+                self.yielded = False
+            if not self.yielded and self.floor.feed(level, her_level, ep._gate(), ep.voice_level):
+                self.yielded = True
+                _moment("over")
+        self.was_speaking = speaking
+        if not ep.active:
+            self.attended = False
+            return
+        if speaking:
+            return                                 # the phrase may be her own voice: no body language for it
+        if not self.attended and ep.speech >= ATTEND_AFTER:
+            self.attended, self.nodded = True, now
+            _moment("start")
+        elif self.attended and ep.speech >= NOD_AFTER and ep.silent * self.sec >= NOD_PAUSE \
+                and now - self.nodded >= NOD_EVERY:
+            self.nodded = now
+            _moment("pause")
+
+
+def false_alarm():
+    """She stopped for nothing: she measures afresh how loudly her own voice comes back (core/floor.py)."""
+    w = _moments.get("watch")
+    if w is not None:
+        w.floor.false_alarm()
+
+
 class _ContinuousListener:
     """The microphone is read ALL the time; recognition happens on a second thread.
 
@@ -969,6 +1043,9 @@ class _ContinuousListener:
             log.info(f"Microphone: the voice on this device is about {vl.level():.0f}; fainter sounds are not phrases")
         dropped = 0
         clock_base = None
+        watch = None
+        if getattr(config, "BARGE_IN_LIVE", True):
+            watch = _moments["watch"] = _MomentWatch(chunk / float(rate))
         while self.running.is_set():
             buf = stream.read(chunk)
             if not buf:
@@ -982,6 +1059,12 @@ class _ContinuousListener:
                 ep.voice_level = vl.level()
             was_active = ep.active
             phrase = ep.feed(buf)
+            if watch is not None:
+                now, talking, ear = time.monotonic(), is_speaking(), _ear["ear"]
+                her = 0.0
+                if talking and ear is not None:
+                    her = ear.eva.loudest(now - 0.5 - ep.sec, now)
+                watch.step(ep, _rms(buf, width), now, talking, her)
             if ep.active and not was_active and _ear["ear"] is not None:
                 _ear["ear"].started(clock_base + ep.meta.get("start_chunk", 0) * ep.sec)   # a held half waits
             if vl is not None and ep.dropped_faint != dropped:
@@ -999,6 +1082,10 @@ class _ContinuousListener:
                 if audio.eva_meta.get("clipped_start"):
                     log.warning("The voice was already there at the start of the 1 s run-up -- the first sound "
                                 "of this phrase may be cut (raise STT_PREROLL_SECONDS)")
+                with _moments["lock"]:
+                    _moments["pending"] += 1
+                if watch is not None and not is_speaking():
+                    _moment("end")
                 self.q.put((audio, seconds, time.monotonic()))
 
     def _recognise(self):
@@ -1011,8 +1098,16 @@ class _ContinuousListener:
             audio, seconds, queued = item
             started = time.monotonic()
             log.info(f"Heard a phrase of {seconds:.1f} s (gate {getattr(audio, 'eva_meta', {}).get('gate', '?')})")
-            for piece in split_by_speaker(audio):
-                self.callback(self.r, piece)
+            before = _ear["delivered"]
+            try:
+                for piece in split_by_speaker(audio):
+                    self.callback(self.r, piece)
+            finally:
+                with _moments["lock"]:
+                    _moments["pending"] = max(0, _moments["pending"] - 1)
+            ear = _ear["ear"]
+            if _ear["delivered"] == before and not (ear is not None and ear.held):
+                _moment("nothing")                 # no words for her: she carries on
             log.debug(f"Phrase of {seconds:.1f} s: waited {started - queued:.2f} s, "
                       f"recognised in {time.monotonic() - started:.2f} s")
 
@@ -1169,7 +1264,7 @@ def capturing() -> bool:
 
 
 # ---- her ear (core/hearing_turns.Ear): who spoke, whether it was meant for her, which turns reach her ----------
-_ear = {"ear": None, "ticker": None, "saying": ""}
+_ear = {"ear": None, "ticker": None, "saying": "", "delivered": 0}
 OWNER_VOICE_PATH = os.path.join(os.path.expanduser("~"), ".eva", "hearing", "owner_voice.npz")
 
 
@@ -1219,6 +1314,8 @@ def _ear_hear(ear, audio, text, on_heard):
 def _deliver(turn, on_heard):
     if turn is None or on_heard is None:
         return
+    if turn.addressed:
+        _ear["delivered"] += 1
     if not turn.addressed:
         log.info(f"Overheard ({turn.speaker}: {turn.why}; {turn.spk_why}): {turn.text!r}")
         return

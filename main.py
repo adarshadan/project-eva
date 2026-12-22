@@ -51,7 +51,7 @@ def main():
     from core.gui import GuiBridge
     import providers
     from eva_app.context import Ctx
-    from eva_app import (status, feeling, brain, helpers, activities, browser, mic, housekeeping, reach, lifecycle,
+    from eva_app import (status, feeling, brain, helpers, activities, browser, mic, conversation, housekeeping, reach, lifecycle,
                          tray, own_windows, schedule, life, welcome)
 
     app = QApplication(sys.argv)
@@ -81,6 +81,7 @@ def main():
                     activities,      # repeats/games, presence tools, recordings, skills, services
                     browser,         # her browser: body language, money gate, human-check hand-off
                     mic,             # microphone                                    -> start_listening
+                    conversation,    # there while you talk: attends, nods, gives way, carries on
                     housekeeping,    # on top, garbage collection, vitals, watchdog  -> vitals
                     reach,           # click, chat box, hotkeys, file index         -> region_picker
                     lifecycle,       # restart, admin restart, WebGL fallback       -> restart

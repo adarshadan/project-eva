@@ -148,6 +148,7 @@ class Runtime:
         self.pending_offer = None       # predictive help: {"r": routine, "at": time} awaiting yes / no
         self.last_person_at = time.time()   # the person's last message: how long nobody needed her (boredom)
         agent.on_say = self._say_while_working
+        self._live = None               # this turn's early speech (core/live_reply.py)
         self._worker = threading.Thread(target=self._loop, name="eva-task-lane", daemon=True)
 
     def start(self):
@@ -162,6 +163,8 @@ class Runtime:
             log.info(f"Ignoring recogniser noise artifact: {text!r}")
             return
         log.info(f"Heard: {text!r}")
+        if self._just_listening(text):
+            return
         if info and info.get("ready"):
             # The ear already told her voice from the person's by sound, and joined unfinished halves.
             if is_stop_phrase(text):
@@ -172,7 +175,7 @@ class Runtime:
                 return
             if self.speaker.busy() or self.speaker.ignoring_mic():
                 log.info(f"Person spoke over Eva -- stopping speech for: {text!r}")
-                self.speaker.stop()
+                self._give_way()
             self._on_heard()
             self.submit(text, "voice", {"overheard": list(info.get("overheard") or [])})
             return
@@ -194,12 +197,33 @@ class Runtime:
             words = text.split()
             if config.BARGE_IN and (is_stop_phrase(text) or len(words) >= 3):
                 log.info(f"Person spoke over Eva -- stopping speech for: {text!r}")
-                self.speaker.stop()
+                self._give_way()
             else:
                 log.info(f"Ignoring heard text while Eva is speaking: {text!r}")
                 return
         self._on_heard()
         self._submit_voice(text)
+
+    def _just_listening(self, text) -> bool:
+        """"mm-hm", "right" while she talks: they are listening. She goes on with what she was saying."""
+        if self.paused or not self.speaker.busy() or not hasattr(self.speaker, "resume_floor"):
+            return False
+        from core.floor import only_listening
+        if not only_listening(text) or self.speaker.asking():
+            return False
+        log.info(f"They are only listening ({text!r}) -- she goes on.")
+        self.speaker.resume_floor()
+        return True
+
+    def _give_way(self):
+        """The person has the floor. What they heard of her line is remembered for the answer."""
+        try:
+            heard = self.speaker.heard_so_far()
+        except AttributeError:
+            heard = None
+        self.speaker.stop()
+        if heard is not None:
+            self.agent.heard_only = {"heard": heard}
 
     def _submit_voice(self, text):
         """Send what was heard -- unless it stops mid-sentence: then wait a moment for the rest."""
@@ -445,11 +469,45 @@ class Runtime:
         self.speaker.say(said, speak=speak, show=shown)
 
     def _say_while_working(self, text: str):
+        live, whole = self._live, text
+        if live is not None and live.spoken:
+            rest = live.remaining(text)
+            if not rest:
+                self._note("eva", text)               # it was said while it was being written
+                return
+            text = rest
         line = self.longform.interim(text)
-        if line:
+        if line and live is not None and live.spoken:
+            self._note("eva", whole)
+            self.speaker.say(line, speak=self._speaks())
+        elif line:
             self._reply(line, speak=self._speaks())
         else:
             log.info(f"Not saying a long line while working: {text[:80]!r}...")
+
+    def _start_live(self, mode):
+        """Early speech for a turn the person will hear. None: the reply is spoken when it is complete."""
+        self._live = None
+        if mode in ("voice", "scheduled") and getattr(config, "SPEAK_WHILE_THINKING", True):
+            from core.live_reply import LiveReply
+            self._live = LiveReply(
+                lambda line: self.speaker.say(line), feel=getattr(self.agent, "on_feeling", None),
+                stopped=lambda: self._stop.is_set() or self.interjection_pending()
+                or bool(getattr(self.speaker, "holding", lambda: False)()))
+        self.agent.live = self._live
+
+    def _finish_live(self, reply, shown):
+        """The reply is complete and its opening was already said: say what is left, show all of it."""
+        live = self._live
+        rest = live.remaining(reply)
+        whole = shown or reply
+        log.info(f"Said while still writing: {len(live.spoken)} sentence(s); left to say: {rest[:80]!r}")
+        self._note("eva", whole)
+        if rest:
+            self.speaker.say(rest, show=whole)
+        else:
+            from core.speaker import reading_ms
+            self._show_text(whole, reading_ms(whole))
 
     def _loop(self):
         while True:
@@ -467,6 +525,7 @@ class Runtime:
                     except Exception:
                         log.exception("Could not carry out the accepted offer")
                     continue
+                self._start_live(mode)
                 try:
                     if (mode in PERSON or mode == "scheduled") and self._handle_takes_interjections():
                         reply = self.agent.handle(text, mode=mode, should_abort=self.should_abort,
@@ -488,7 +547,12 @@ class Runtime:
                             f" (showing {len(shown)} chars)" if shown and shown != reply else ""))
                         if mode != "observation" and UNCLEAR.search(reply or ""):
                             self._moment("unclear")      # she scratches her head while she asks
-                        self._reply(reply, speak=self._speaks(), shown=shown)
+                        if self._live is not None and self._live.spoken:
+                            self._finish_live(reply, shown)
+                        else:
+                            self._reply(reply, speak=self._speaks(), shown=shown)
+                    elif self._live is not None and self._live.spoken:
+                        self._note("eva", " ".join(self._live.spoken))   # cut short: this much was said
                 except Exception as e:
                     log.exception(f"Failure handling {mode} message {text!r}")
                     sentence = llm.explain_error(e)

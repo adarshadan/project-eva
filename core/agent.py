@@ -90,6 +90,8 @@ class Agent:
         self.trace = None                 # this turn's step-by-step replay (core/replay.py)
         self.on_replay_kept = None        # fn(folder) when a failed task's replay was kept
         self.on_task_card = None          # fn(card_dict, final) -- the chat window's task card (core/task_card)
+        self.live = None                  # this turn's early speech (core/live_reply.py), set by the runtime
+        self.heard_only = None            # what the person heard of a line they talked over (core/runtime.py)
         self.on_feeling = None            # fn(word) -- "[proud] ..." at the start of a reply (core/feeling)
         self.card = None
         self._should_abort = None
@@ -419,6 +421,14 @@ class Agent:
         self._interjection_pending = interjection_pending or (lambda: False)
         self._trim_history()
         mark = len(self.messages)
+        cut, self.heard_only = self.heard_only, None
+        if cut and mode != "observation":
+            self.messages.append({"role": "user", "content": (
+                "[system] The person spoke while you were still talking, so you stopped. "
+                + (f"They heard you only up to: \"...{cut['heard'][-160:]}\". " if cut.get("heard") else
+                   "They heard almost none of it. ")
+                + "Answer what they say now; do not assume they know the rest, and do not start it over unless "
+                  "they ask.")})
         self.messages.append({"role": "user", "content": f"[{mode}] {text}"})
         self.gate.begin_turn()                     # "allow for this task" lasts one request
         self.turn = TurnState(text=text, mode=mode)
@@ -543,11 +553,13 @@ class Agent:
                     return "the person said something new"
                 return None
             llm.set_abort(abort_check)
+            llm.set_live(self.live.begin() if self.live is not None else None)
             try:
                 self.messages = _sanitize_messages(self.messages)
                 out = llm.call(self.messages, prompt.build(self._context_now()), self.tool_schemas())
             finally:
                 llm.set_abort(None)
+                llm.set_live(None)
             if out.get("aborted"):
                 if should_abort():
                     log.info("Turn interrupted mid-thought -- stop requested.")
@@ -586,7 +598,7 @@ class Agent:
                 aloud, content = _longform.take_aloud(content)
             if aloud:
                 self.turn.read_aloud = True
-            if word and self.on_feeling is not None:
+            if word and self.on_feeling is not None and not (self.live is not None and self.live.felt):
                 try:
                     self.on_feeling(word)
                 except Exception:

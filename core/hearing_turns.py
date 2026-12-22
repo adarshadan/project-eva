@@ -442,6 +442,20 @@ class EvaOutput:
             while self.parts and self.parts[0][1] < t0 - self.keep:
                 self.parts.popleft()
 
+    def stopped(self, now):
+        """She was cut off at `now`: what was still to come was never heard."""
+        with self.lock:
+            self.parts = collections.deque(
+                (a, min(b, now), x[: max(0, int((now - a) * SR))], t) for a, b, x, t in self.parts if a < now)
+
+    def loudest(self, t0, t1):
+        """The loudest 20 ms of her own output between t0 and t1 (0 when silent, or when her sound is unknown)."""
+        x = self.signal(t0, t1)
+        n = len(x) // 320
+        if not n:
+            return 0.0
+        return float(np.sqrt((x[: n * 320].reshape(n, 320) ** 2).mean(axis=1).max()))
+
     def lines(self, before):
         with self.lock:
             return [(a, b, t) for a, b, _x, t in self.parts if a <= before and t]

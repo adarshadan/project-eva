@@ -4452,7 +4452,10 @@ def speaker_pipelines_and_stops():
     _t.sleep(0.1)
     assert sp.stop()
     sp.wait_idle(3)
-    assert not any("never be heard" in str(e) for e in log_), log_
+    # it may have been made ready (2026-12-22: no gap between lines), but it is never played, and it is thrown away
+    assert sum(1 for e in log_ if e[0] == "play_start") == 1, log_
+    _t.sleep(0.05)
+    assert sum(1 for e in log_ if e[0] == "discard") == sum(1 for e in log_ if e[0] == "synth"), log_
     sp.shutdown()
 
 

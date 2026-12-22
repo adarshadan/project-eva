@@ -233,6 +233,25 @@ def set_abort(fn):
     _ABORT.fn = fn
 
 
+_LIVE = threading.local()                   # .to: a core.live_reply.LiveReply reading the answer as it is written
+
+
+def set_live(live):
+    """The current thread's reader of the answer while it streams (core/agent.py, the person's turn only)."""
+    _LIVE.to = live
+
+
+def _live(method, *args):
+    to = getattr(_LIVE, "to", None)
+    if to is None:
+        return
+    try:
+        getattr(to, method)(*args)
+    except Exception:
+        log.exception("Early speech failed -- the reply is spoken when it is complete")
+        _LIVE.to = None
+
+
 def _repeating(text, window=240, times=3):
     """True when the tail of the reasoning has already appeared `times` times: a loop."""
     if len(text) < window * times:
@@ -347,6 +366,7 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
                 _echo(reasoning_piece)
                 reasoning_parts.append(reasoning_piece)
                 reasoning_len += len(reasoning_piece)
+                _live("reasoning", reasoning_piece)
 
             if delta.content:
                 if not printed_answer_header:
@@ -354,6 +374,7 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
                     printed_answer_header = True
                 _echo(delta.content)
                 content_parts.append(delta.content)
+                _live("feed", delta.content)
 
             if delta.tool_calls:
                 for tc_delta in delta.tool_calls:
@@ -499,6 +520,7 @@ def call(messages: list[dict], system_prompt: str, tools: list, attempts: int = 
                 return out
             except Exception as e:
                 last_error = e
+                _live("restart")
                 if _model_gone(e) and not final:
                     _resting[ref] = time.monotonic() + REST_SECONDS
                     log.error(f"Model {providers.describe(ref)} unavailable ({type(e).__name__}: {str(e)[:120]}) "
