@@ -55,7 +55,7 @@ def test_the_model_is_told_what_was_heard(monkeypatch, known):
 
 def test_her_own_hearing(monkeypatch):
     monkeypatch.setattr(config, "STT_BACKEND", "own")
-    monkeypatch.setattr(stt_own, "_state", {"model": None, "thread": None, "again_at": 0.0})
+    monkeypatch.setattr(stt_own, "_state", {"model": None, "thread": None, "again_at": 0.0, "empty": 0})
     monkeypatch.setattr(stt_own, "_open", lambda: 1 / 0)
     assert stt_own.transcribe(b"\0\0" * 16000) is None, "not ready: another recogniser listens"
     got = []
@@ -99,3 +99,58 @@ def test_a_check_in_her_own_words_means_look():
     assert j.make_plan([{"do": "go back", "check": "The Storage page is visible again", "target": "Settings"}])["ok"]
     assert j.parts[0]["check"] == "seen" and j.parts[0]["text"] == "The Storage page is visible again"
     assert not j.make_plan([{"do": "go back", "check": "windowopen", "target": "x"}])["ok"] and "seen" in CHECKS
+
+
+def _state_for(monkeypatch, says):
+    monkeypatch.setattr(config, "STT_BACKEND", "own")
+    m = types.SimpleNamespace(recognize=lambda x, sample_rate: says)
+    monkeypatch.setattr(stt_own, "_state", {"model": m, "thread": None, "again_at": 0.0, "empty": 0})
+    return m
+
+
+def test_deaf_ears_are_found_out_and_replaced(monkeypatch):
+    """2026-12-22 13:48: six phrases in a row heard as nothing, and nobody else was asked."""
+    import speech_recognition as sr
+    import voice
+    _state_for(monkeypatch, "")
+    monkeypatch.setattr(voice, "_other_ears", lambda r, a: "minimise the window")
+    audio = types.SimpleNamespace(get_raw_data=lambda **k: b"\0\x40" * 16000)
+    with pytest.raises(sr.UnknownValueError):
+        voice.recognize(None, audio)
+    assert voice.recognize(None, audio) == "minimise the window"
+    assert not stt_own.ready() and voice.recognize(None, audio) == "minimise the window"
+
+
+def test_real_silence_does_not_condemn_her_hearing(monkeypatch):
+    import speech_recognition as sr
+    import voice
+    _state_for(monkeypatch, "")
+
+    def nothing(r, a):
+        raise sr.UnknownValueError()
+    monkeypatch.setattr(voice, "_other_ears", nothing)
+    audio = types.SimpleNamespace(get_raw_data=lambda **k: b"\0\0" * 16000)
+    for _ in range(5):
+        with pytest.raises(sr.UnknownValueError):
+            voice.recognize(None, audio)
+    assert stt_own.ready()
+
+
+@pytest.mark.parametrize("says,used", [("", False), ("Good morning, please open the window.", True)])
+def test_she_must_understand_herself_before_she_listens(monkeypatch, says, used):
+    m = _state_for(monkeypatch, says)
+    stt_own._state["model"] = None
+    monkeypatch.setattr(stt_own, "_said_by_her", lambda text: np.zeros(16000, np.float32))
+    stt_own._load(lambda: m)
+    assert stt_own.ready() is used
+
+
+def test_int8_is_exact_on_every_processor(monkeypatch, tmp_path):
+    import sys
+    asked = {}
+    monkeypatch.setattr(stt_own, "_folder", lambda: str(tmp_path))
+    (tmp_path / ".complete").write_text("x")
+    monkeypatch.setitem(sys.modules, "onnx_asr", types.SimpleNamespace(load_model=lambda *a, **k: "m"))
+    monkeypatch.setitem(sys.modules, "onnxruntime", types.SimpleNamespace(
+        SessionOptions=lambda: types.SimpleNamespace(add_session_config_entry=asked.__setitem__)))
+    assert stt_own._open() == "m" and asked == {"session.x64quantprecision": "1"}

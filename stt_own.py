@@ -9,6 +9,12 @@ meant Claude" (Google: "plot plot I meant cloud"), "open up the Wordle game" ("t
     enabled() / ready()
     transcribe(raw)     16 kHz 16-bit mono -> text ("" = nothing said); None while it is not ready
 
+2026-12-22, 13:48: from the moment it took over, every phrase came back empty ("Are you even listening to me, Eva?").
+The int8 sums overflow on processors without VNNI (the person's i5-10300H; the server this was tried on has it) unless
+onnxruntime is told to be exact. On that processor, the same ten phrases: 0 of 10 without PRECISE, 10 of 10 with it, as
+fast. So now she also has to understand her own voice before she listens with it (_understands), and voice.recognize
+asks another recogniser when it hears nothing twice running (doubt).
+
 Package: onnx-asr (MIT). Model: CC-BY-4.0, NVIDIA; ONNX by istupakov, one pinned revision.
 """
 import os
@@ -24,8 +30,10 @@ MODEL, REPO = "nemo-parakeet-tdt-0.6b-v2", "istupakov/parakeet-tdt-0.6b-v2-onnx"
 REVISION = "5493f90c6c3e427f793f61f4529a9d4038c54ca6"
 FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
 RETRY_SECONDS = 600
+PRECISE = ("session.x64quantprecision", "1")           # exact int8 sums on processors without VNNI
+PROOF, PROOF_WORD = "Good morning. Please open the window.", "window"
 
-_state = {"model": None, "thread": None, "again_at": 0.0}
+_state = {"model": None, "thread": None, "again_at": 0.0, "empty": 0}
 _lock, _using = threading.Lock(), threading.Lock()
 
 
@@ -54,8 +62,53 @@ def _open():
         with open(done, "w") as f:
             f.write(REVISION)
     opts = ort.SessionOptions()
+    opts.add_session_config_entry(*PRECISE)
     opts.intra_op_num_threads = max(2, min(4, (os.cpu_count() or 4) // 2))
     return onnx_asr.load_model(MODEL, folder, quantization="int8", sess_options=opts, providers=["CPUExecutionProvider"])
+
+
+def _said_by_her(text, wait=40):
+    """`text` in her own voice as 16 kHz samples; None when her voice is not on this PC."""
+    import wave
+    import numpy as np
+    import tts_local
+    until = time.monotonic() + wait
+    while tts_local.enabled() and not tts_local.ready() and time.monotonic() < until:
+        time.sleep(0.5)
+    if not tts_local.ready():
+        return None
+    path = tts_local.synthesize(text)
+    try:
+        with wave.open(path) as w:
+            rate, x = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768.0
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    n = int(len(x) * 16000 / rate)
+    return np.interp(np.arange(n) * rate / 16000, np.arange(len(x)), x).astype(np.float32)
+
+
+def _understands(model):
+    """She says a sentence to herself, silently. False only when it was said and not understood."""
+    try:
+        x = _said_by_her(PROOF)
+    except Exception as e:
+        log.info(f"Her hearing was not tried on her own voice ({plain_error(e)})")
+        return True
+    if x is None:
+        return True
+    heard = str(model.recognize(x, sample_rate=16000) or "")
+    log.info(f"Her own hearing, tried on her own voice: {heard!r}")
+    return PROOF_WORD in heard.lower()
+
+
+def doubt(others_heard: str):
+    """Nothing was heard here, twice running, and another recogniser heard words: this one is not used again today."""
+    if others_heard:
+        _state["model"], _state["again_at"] = None, float("inf")
+        log.error(f"Her own hearing hears nothing where there are words ({others_heard[:60]!r}) -- off until the next start.")
 
 
 def _load(opener):
@@ -64,6 +117,10 @@ def _load(opener):
     try:
         model = opener()
         model.recognize(np.zeros(16000, np.float32), sample_rate=16000)
+        if not _understands(model):
+            _state["again_at"] = float("inf")
+            log.error("Her own hearing does not understand speech on this PC -- Google's recogniser listens.")
+            return
         _state["model"] = model
         log.info(f"Her own hearing is ready on this PC, {time.monotonic() - t:.1f} s.")
     except Exception as e:
@@ -81,6 +138,10 @@ def warm(opener=None):
         _state["thread"].start()
 
 
+def doubtful() -> bool:
+    return ready() and _state["empty"] >= 2
+
+
 def transcribe(raw: bytes):
     model = _state["model"]
     if model is None:
@@ -93,5 +154,6 @@ def transcribe(raw: bytes):
     t = time.monotonic()
     with _using:
         text = str(model.recognize(x, sample_rate=16000) or "").strip()
+    _state["empty"] = 0 if text else _state["empty"] + 1
     log.info(f"Her own hearing: {text!r} ({x.size / 16000:.1f} s of sound in {time.monotonic() - t:.2f} s)")
     return text

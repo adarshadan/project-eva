@@ -525,9 +525,19 @@ def recognize(recognizer, audio):
             if stt_own.ready():
                 log.warning(f"Her own hearing failed on a phrase ({type(e).__name__}: {str(e)[:120]}) -- asking Google")
         if text is not None:
-            if not text:
+            if text:
+                return text
+            if not stt_own.doubtful():
                 raise sr.UnknownValueError()
+            stt_own._state["empty"] = 0                  # silence twice running: is it her ears? Another one listens
+            text = _other_ears(recognizer, audio)
+            stt_own.doubt(text)
             return text
+    return _other_ears(recognizer, audio)
+
+
+def _other_ears(recognizer, audio):
+    """Every recogniser but her own, in turn. Raises sr.UnknownValueError when none understood anything."""
     if stt_nvidia.enabled():                             # NVIDIA's free recognisers (stt_nvidia.py)
         try:
             raw = audio.get_raw_data(convert_rate=16000, convert_width=2)
