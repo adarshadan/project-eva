@@ -1965,7 +1965,7 @@ def she_can_hear_with_nvidia():
         path = voice.synthesize("Hello there.")
         import wave as _wave
         with _wave.open(path) as w:
-            assert w.getframerate() == 44100 and w.getnframes() == 4410
+            assert w.getframerate() == 44100 and w.getnframes() == int(4410 / config.TTS_YOUTH)
         os.remove(path)
         assert voice.voice_source() == "nvidia" and asked[0][1] == config.TTS_NVIDIA_VOICE
 

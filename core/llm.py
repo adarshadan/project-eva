@@ -12,6 +12,7 @@ act on (a rejected key, no access to the model, no network) instead of a
 traceback in a speech bubble.
 """
 import json
+import queue
 import threading
 import re
 import time
@@ -66,12 +67,18 @@ def chain() -> list:
         else:
             if ref not in _SKIP_TOLD:            # once per session: it was logged on every request (2026-11-14)
                 _SKIP_TOLD.add(ref)
-                log.warning(f"Model {ref} skipped: {why}")
+                # Not a fault: an extra backup on another service, used only when its own key has been given.
+                log.info(f"Optional backup model {ref} is not set up ({why}). Not needed: her models run on the NVIDIA key."
+                         if not ref_is_main(ref) else f"Model {ref} skipped: {why}")
     if not out:
         return refs[:1]                     # nothing usable: try the primary so the error explains why
     now = time.monotonic()
     awake = [r for r in out if _resting.get(r, 0) <= now]
     return awake + [r for r in out if r not in awake]
+
+
+def ref_is_main(ref) -> bool:
+    return providers.parse(ref)[0] == providers.DEFAULT or ref == config.MODEL_ID
 
 
 def last_model() -> str:
@@ -233,6 +240,72 @@ def set_abort(fn):
     _ABORT.fn = fn
 
 
+# ---- a model that does not begin ------------------------------------------------------
+# eva.log 2026-12-22 12:09:51: "can you hear me Eva" was heard, the request was sent, and nothing came back until she
+# was closed 35 s later: NVIDIA was overloaded, and only a 90 s network timeout would have ended the wait. Normally an
+# answer begins within 1 s (median) to 3.5 s (nine in ten). A model that has not begun in MODEL_FIRST_TOKEN_SECONDS is
+# left, rested for a while, and the next one in the chain is asked. The last one may take its time.
+_WAIT = threading.local()                   # .first: seconds this call may wait for its first word (None: no limit)
+SLOW_REST_SECONDS = 120
+
+
+class SlowStart(Exception):
+    """The model did not begin to answer in time."""
+
+
+class _Pump:
+    """Opens the stream and reads it on its own thread, so that neither a stop nor the time limit has to wait for a
+    server that says nothing (opening the stream blocks too, and could not be interrupted before)."""
+
+    def __init__(self, create):
+        self._create, self._q = create, queue.Queue()
+        self._stream, self.closed = None, False
+        threading.Thread(target=self._run, daemon=True, name="eva-llm-stream").start()
+
+    def _run(self):
+        try:
+            self._stream = self._create()
+            if self.closed:
+                return self._shut()
+            for chunk in self._stream:
+                if self.closed:
+                    return
+                self._q.put(("chunk", chunk))
+            self._q.put(("end", None))
+        except BaseException as e:
+            self._q.put(("error", e))
+
+    def _shut(self):
+        try:
+            self._stream.close()
+        except Exception:
+            pass
+
+    def close(self):
+        self.closed = True
+        if self._stream is not None:
+            self._shut()
+
+    def chunks(self, first=None, stopped=lambda: None):
+        t0, begun = time.monotonic(), False
+        while True:
+            try:
+                kind, got = self._q.get(timeout=0.1)
+            except queue.Empty:
+                if self.closed or stopped():
+                    return
+                if first and not begun and time.monotonic() - t0 > first:
+                    self.close()
+                    raise SlowStart(f"no answer began in {first:.0f} s")
+                continue
+            if kind == "error":
+                raise got
+            if kind == "end":
+                return
+            begun = True
+            yield got
+
+
 _LIVE = threading.local()                   # .to: a core.live_reply.LiveReply reading the answer as it is written
 
 
@@ -301,7 +374,8 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
         kw.pop("tool_choice", None)
     if _CLIENT["c"] is None:
         providers.pace(ref)               # one shared budget per provider (providers.pace)
-    stream = _client(ref).chat.completions.create(**kw)
+    client = _client(ref)
+    stream = _Pump(lambda: client.chat.completions.create(**kw))
 
     content_parts, reasoning_parts = [], []
     tool_call_chunks = {}  # index -> {"id", "name", "arguments"} accumulated across chunks
@@ -339,7 +413,7 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
                     return
         threading.Thread(target=_watch, daemon=True, name="eva-llm-abort").start()
     try:
-        for chunk in stream:
+        for chunk in stream.chunks(getattr(_WAIT, "first", None), lambda: stopped["why"]):
             if not stopped["why"] and abort_fn is not None:     # at once while chunks are flowing
                 stopped["why"] = abort_fn()
             if stopped["why"]:
@@ -506,7 +580,11 @@ def call(messages: list[dict], system_prompt: str, tools: list, attempts: int = 
         delay = 1.5
         for attempt in range(tries):
             try:
-                out = _call_model(messages, system_prompt, tools, ref=ref)
+                _WAIT.first = None if final else float(getattr(config, "MODEL_FIRST_TOKEN_SECONDS", 8) or 0) or None
+                try:
+                    out = _call_model(messages, system_prompt, tools, ref=ref)
+                finally:
+                    _WAIT.first = None
                 # A provider error envelope means this call produced nothing
                 # usable, even though it came back 200 with no exception.
                 # Retried on the same backoff as a transport failure.
@@ -521,6 +599,11 @@ def call(messages: list[dict], system_prompt: str, tools: list, attempts: int = 
             except Exception as e:
                 last_error = e
                 _live("restart")
+                if isinstance(e, SlowStart):
+                    _resting[ref] = time.monotonic() + SLOW_REST_SECONDS
+                    log.warning(f"Model {providers.describe(ref)} did not begin to answer in time ({e}) -- "
+                                f"asking {providers.describe(refs[i + 1])}")
+                    break
                 if _model_gone(e) and not final:
                     _resting[ref] = time.monotonic() + REST_SECONDS
                     log.error(f"Model {providers.describe(ref)} unavailable ({type(e).__name__}: {str(e)[:120]}) "

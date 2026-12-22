@@ -168,3 +168,17 @@ def mark_clean_exit():
 
 
 atexit.register(mark_clean_exit)
+
+
+def plain_error(e) -> str:
+    """One readable line for the console. A gRPC error prints ten lines of its own insides, which looked like a crash
+    (2026-12-22) when all it said was that NVIDIA's server was busy."""
+    try:
+        code = getattr(e.code(), "name", "") if callable(getattr(e, "code", None)) else ""
+        if code in ("DEADLINE_EXCEEDED", "UNAVAILABLE", "RESOURCE_EXHAUSTED"):
+            return "NVIDIA's server is busy or down, nothing wrong on this PC: " + code
+        if code:
+            return code
+    except Exception:
+        pass
+    return f"{type(e).__name__}: {' '.join(str(e).split())[:140]}"

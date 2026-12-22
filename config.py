@@ -226,12 +226,18 @@ STT_ENGLISH_RETRY_MODEL = "parakeet-tdt-0.6b-v2"   # used when the main recognis
 
 # Edge neural voice. `edge-tts --list-voices` for the catalogue; names
 # follow <locale>-<Name>Neural, e.g. "en-GB-SoniaNeural", "en-US-GuyNeural".
-TTS_VOICE = "en-US-AriaNeural"
+# 2026-12-22, the person: "a little more childish, the voice right now is very mature". Measured on their own samples:
+# Magpie Aria speaks at about 160 Hz, Mia at about 242 Hz, Edge Ana (a child's voice) at about 304 Hz.
+TTS_VOICE = "en-US-AnaNeural"
+TTS_PITCH_HZ = -25                  # the Edge voice, lowered a little so that it sits near Mia (0 = as recorded)
 # 2026-10-28 (tools/tts_trial.txt): NVIDIA Magpie started speaking in ~0.5 s against 1.43 s for the Edge voice.
 # "nvidia" = Magpie first, then Edge, then the Windows voice; "edge" = as before.
 TTS_BACKEND = "nvidia"
-TTS_NVIDIA_VOICE = "Magpie-Multilingual.EN-US.Aria"     # also .Mia, .Jason; moods like .Mia.Calm
+TTS_NVIDIA_VOICE = "Magpie-Multilingual.EN-US.Mia"      # also .Aria, .Jason; moods like .Mia.Calm
+TTS_YOUTH = 1.08                    # the NVIDIA voice made smaller and brighter: 1.0 = as recorded, 1.15 = a child
+TTS_NVIDIA_DEADLINE = 3.0           # seconds; 97 in 100 lines take under 1.1 s. Then the Edge voice says it
 TTS_NVIDIA_RETRY_SECONDS = 120
+MODEL_FIRST_TOKEN_SECONDS = 8      # a model that has not begun to answer by then is left for the next one (0 = wait)
 # The Windows voice used when the online one is unreachable (any installed SAPI voice whose
 # name contains this; "Zira" is the female English voice every Windows 10/11 has).
 TTS_LOCAL_VOICE = "Zira"

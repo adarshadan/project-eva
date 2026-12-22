@@ -11,6 +11,7 @@ shape of what was said (her name, a request, a question, an answer to her).
     for turn in ear.hear(Phrase(t0, t1, pcm, rate, text, arrived)): ...   # turns ready now
     for turn in ear.tick(now): ...                # a held, unfinished turn whose wait is over
 """
+import json
 import collections
 import re
 import threading
@@ -225,6 +226,7 @@ SPEAKER_MODEL = "wespeaker_en_voxceleb_resnet34.onnx"
 SPEAKER_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
                "wespeaker_en_voxceleb_resnet34.onnx")
 SPEAKER_SHA256 = "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8"
+SPEAKER_SURE = 0.58           # the same voice's lowest: clearly the owner, however quiet (across the room, another mic)
 SPEAKER_SAME_MIN = 0.43       # from enrolment voices only: midway between other voices' median likeness (0.29)
 #                               and the same voice's lowest (0.58). Hearing someone else as the owner costs
 #                               less than dropping the owner's request, so the line sits low.
@@ -317,6 +319,18 @@ class OwnerVoice:
     def __init__(self):
         self.prints, self.levels, self.highs = [], [], []
         self.embeds = []
+        self.device, self.by_device = "", {}      # microphone -> levels heard on it
+
+    def on_device(self, name):
+        """How loud the owner is depends on the microphone. 2026-12-22: 6663 had been learnt on the earbuds; on the
+        laptop's own microphone the same voice reached about 500, so the owner was taken for someone far away and
+        ignored, twice. The voice itself (prints, embeds) is the same on both."""
+        name = str(name or "")
+        if name == self.device:
+            return
+        if self.device:
+            self.by_device[self.device] = self.levels
+        self.device, self.levels = name, list(self.by_device.get(name, []))
 
     def learn_embedding(self, e):
         if e is not None:
@@ -357,7 +371,8 @@ class OwnerVoice:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             np.savez(path + ".tmp.npz", embeds=np.array(self.embeds or np.zeros((0, 256))),
                      prints=np.array(self.prints or np.zeros((0, 64))), levels=np.array(self.levels),
-                     highs=np.array(self.highs))
+                     highs=np.array(self.highs), by_device=np.array(json.dumps(
+                         {k: [float(x) for x in v] for k, v in {**self.by_device, self.device: self.levels}.items() if k})))
             os.replace(path + ".tmp.npz", path)
         except Exception:
             pass
@@ -367,7 +382,10 @@ class OwnerVoice:
             d = np.load(path)
             self.embeds = [e for e in d["embeds"]]
             self.prints = [p for p in d["prints"]]
-            self.levels, self.highs = list(d["levels"]), list(d["highs"])
+            self.highs = list(d["highs"])
+            # Levels from before microphones were told apart belong to an unknown one: not used.
+            self.by_device = json.loads(str(d["by_device"])) if "by_device" in d else {}
+            self.levels = list(self.by_device.get(self.device, []))
         except Exception:
             pass
 
@@ -582,12 +600,12 @@ class Ear:
             return "eva", f"her own output explains it (corr {corr:.2f}, cover {cover:.2f})"
         if self.eva.speaking(ph.t0 - ECHO_LAG, ph.t1) and self._her_words(ph):
             return "eva", "her own words, while she was speaking"
+        same = self.owner.same_voice(s.embedding)
         lv = self.owner.level()
-        if lv and s.level < lv * FAINT:
+        if lv and s.level < lv * FAINT and not (same is not None and same >= SPEAKER_SURE):
             return "other", f"far fainter than the owner ({s.level:.0f} vs {lv:.0f})"
         if not self.owner.known:
             return "owner", "no voice learnt yet"
-        same = self.owner.same_voice(s.embedding)
         if same is not None:
             if same < SPEAKER_SAME_MIN:
                 return "other", f"not the owner's voice ({same:.2f})"

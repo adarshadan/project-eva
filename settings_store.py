@@ -49,7 +49,7 @@ SETTINGS = [
        help="nvidia: NVIDIA Magpie with your model key (starts speaking sooner); edge: Microsoft Edge. "
             "Either falls back to the other, then to the Windows voice"),
     _s("TTS_NVIDIA_VOICE", "NVIDIA voice", "choice", "Speech",
-       choices=["Magpie-Multilingual.EN-US.Aria", "Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Jason",
+       choices=["Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Aria", "Magpie-Multilingual.EN-US.Jason",
                 "Magpie-Multilingual.EN-US.Mia.Calm"]),
     _s("STT_INPUT_DEVICE", "Microphone", "choice", "Speech", live=False,
        choices=["auto", "Headset", "Microphone Array"],

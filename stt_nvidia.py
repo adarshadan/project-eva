@@ -15,7 +15,7 @@ import threading
 import time
 
 import config
-from logger import get_logger
+from logger import get_logger, plain_error
 
 log = get_logger(__name__)
 
@@ -126,7 +126,7 @@ def transcribe(wav: bytes, clock=time.monotonic, recognise=None):
             _state["resting_until"] = clock() + float(getattr(config, "STT_NVIDIA_RETRY_SECONDS", 60))
             with _lock:
                 _state["service"] = None
-            log.warning(f"NVIDIA speech recognition failed ({type(e).__name__}: {str(e)[:160]}) -- using Google "
+            log.warning(f"NVIDIA speech recognition not answering ({plain_error(e)}) -- using Google "
                         f"for a minute")
             return None
     return None

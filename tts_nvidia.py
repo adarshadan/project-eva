@@ -19,7 +19,7 @@ import time
 import wave
 
 import config
-from logger import get_logger
+from logger import get_logger, plain_error
 
 log = get_logger(__name__)
 
@@ -60,6 +60,32 @@ def _service():
         return _state["service"]
 
 
+def younger(pcm: bytes, factor: float) -> bytes:
+    """The same words from a smaller speaker: played `factor` times faster, which raises the pitch AND the resonances of
+    the throat together. Raising the pitch alone sounds like a machine; this sounds like a younger person."""
+    if abs(factor - 1.0) < 0.005 or len(pcm) < 4:
+        return pcm
+    import numpy as np
+    x = np.frombuffer(pcm[:len(pcm) // 2 * 2], np.int16).astype(np.float32)
+    at = np.arange(int(len(x) / factor), dtype=np.float64) * factor
+    return np.clip(np.interp(at, np.arange(len(x)), x), -32768, 32767).astype(np.int16).tobytes()
+
+
+_pool = None
+
+
+def _in_time(fn, seconds):
+    """fn() within `seconds`, or TimeoutError. 2026-12-22 12:08: her greeting waited 35 s for a service that was down."""
+    global _pool
+    import concurrent.futures as cf
+    if _pool is None:
+        _pool = cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="tts-nvidia")
+    try:
+        return _pool.submit(fn).result(timeout=seconds)
+    except cf.TimeoutError:
+        raise TimeoutError(f"no sound within {seconds:.0f} s") from None
+
+
 def synthesize(text: str, clock=time.monotonic) -> str:
     if resting(clock):
         raise RuntimeError("NVIDIA voice resting after a failure")
@@ -72,8 +98,9 @@ def synthesize(text: str, clock=time.monotonic) -> str:
         except Exception:
             pass
         t = clock()
-        audio = _service().synthesize(text, voice, "en-US", encoding=riva.client.AudioEncoding.LINEAR_PCM,
-                                      sample_rate_hz=RATE).audio
+        limit = float(getattr(config, "TTS_NVIDIA_DEADLINE", 3.0)) + len(text) / 200.0
+        audio = _in_time(lambda: _service().synthesize(text, voice, "en-US", sample_rate_hz=RATE,
+                                                       encoding=riva.client.AudioEncoding.LINEAR_PCM).audio, limit)
         if not audio:
             raise RuntimeError("no audio came back")
         fd, path = tempfile.mkstemp(prefix="eva_tts_", suffix=".wav")
@@ -82,12 +109,12 @@ def synthesize(text: str, clock=time.monotonic) -> str:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(RATE)
-            w.writeframes(audio)
+            w.writeframes(younger(audio, float(getattr(config, "TTS_YOUTH", 1.0) or 1.0)))
         log.info(f"NVIDIA voice: {len(text)} chars in {clock() - t:.2f} s")
         return path
     except Exception as e:
         _state["resting_until"] = clock() + float(getattr(config, "TTS_NVIDIA_RETRY_SECONDS", 120))
         with _lock:
             _state["service"] = None
-        log.warning(f"NVIDIA voice failed ({type(e).__name__}: {str(e)[:150]}) -- using the Edge voice for now")
+        log.warning(f"NVIDIA voice not answering ({plain_error(e)}) -- using the Edge voice for now")
         raise
