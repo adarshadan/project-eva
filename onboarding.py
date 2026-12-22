@@ -181,7 +181,9 @@ def privacy(cfg=None):
                      "Mute the mic, or choose 'phonon' (on this PC) in Settings"))
     else:
         rows.append(("Your voice", "Stays on this PC (phonon)", ""))
-    if str(getattr(cfg, "TTS_BACKEND", "edge")).lower() == "nvidia":
+    if str(getattr(cfg, "TTS_BACKEND", "edge")).lower() == "local":
+        rows.append(("What I say aloud", "Stays on this PC (my own voice)", "Until it is downloaded, or if it fails: Microsoft Edge voice service"))
+    elif str(getattr(cfg, "TTS_BACKEND", "edge")).lower() == "nvidia":
         rows.append(("What I say aloud (the text, to make the voice)", "NVIDIA speech synthesis "
                      "(grpc.nvcf.nvidia.com), else Microsoft Edge", "If both are unreachable I use the Windows voice"))
     else:

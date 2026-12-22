@@ -170,6 +170,22 @@ def mark_clean_exit():
 atexit.register(mark_clean_exit)
 
 
+class Rest:
+    """How long a service that failed is left alone: longer each time it fails again, short again once it works.
+    2026-12-22: NVIDIA's hearing, voice and model were down for an hour, and each was tried again every minute or two,
+    3 to 8 seconds of silence every time."""
+
+    def __init__(self, longest=900.0):
+        self.longest, self.fails = longest, 0
+
+    def failed(self, seconds) -> float:
+        self.fails += 1
+        return min(self.longest, float(seconds) * 3 ** (self.fails - 1))
+
+    def worked(self):
+        self.fails = 0
+
+
 def plain_error(e) -> str:
     """One readable line for the console. A gRPC error prints ten lines of its own insides, which looked like a crash
     (2026-12-22) when all it said was that NVIDIA's server was busy."""

@@ -5571,7 +5571,7 @@ def flicker_is_measured_and_the_cure_is_chosen_by_measurement():
     html = open(os.path.join(here, "web", "avatar_3d.html"), encoding="utf-8").read()
     assert "preserveDrawingBuffer: RENDER_OPTS.pdb" in html and "window.EVA_READY = true" in html
     ui = open(os.path.join(here, "avatar_ui.py"), encoding="utf-8").read()
-    assert 'url.setQuery(f"pdb={pdb}&fps=' in ui
+    assert 'query = f"pdb={pdb}&fps=' in ui and "url.setQuery(query)" in ui
     main_src = _source("main")
     assert "apply_qt_graphics(config)" in main_src and "flicker_probe.run(" in main_src
     rs = open(os.path.join(here, "render_setup.py"), encoding="utf-8").read()

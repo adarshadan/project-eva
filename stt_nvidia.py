@@ -15,7 +15,7 @@ import threading
 import time
 
 import config
-from logger import get_logger, plain_error
+from logger import Rest, get_logger, plain_error
 
 log = get_logger(__name__)
 
@@ -26,6 +26,7 @@ MODELS = {"whisper-large-v3": ("b702f636-f60c-4a3d-a6f4-f3568c13bd7d", "en"),
 
 _state = {"service": None, "model": None, "resting_until": 0.0, "gone": set()}
 _lock = threading.Lock()
+_rest = Rest()
 
 
 def enabled() -> bool:
@@ -114,7 +115,9 @@ def transcribe(wav: bytes, clock=time.monotonic, recognise=None):
     recognise = recognise or _recognise
     for model in chain():
         try:
-            return _transcribe(model, wav, clock, recognise)
+            text = _transcribe(model, wav, clock, recognise)
+            _rest.worked()
+            return text
         except Exception as e:
             if retired(e):
                 _state["gone"].add(model)
@@ -123,7 +126,8 @@ def transcribe(wav: bytes, clock=time.monotonic, recognise=None):
                 log.warning(f"NVIDIA speech model {model} is no longer served (NOT_FOUND) -- not using it again "
                             f"this session")
                 continue
-            _state["resting_until"] = clock() + float(getattr(config, "STT_NVIDIA_RETRY_SECONDS", 60))
+            _state["resting_until"] = max(_state["resting_until"],      # a longer rest may be set already (voice.py)
+                                          clock() + float(getattr(config, "STT_NVIDIA_RETRY_SECONDS", 60)))
             with _lock:
                 _state["service"] = None
             log.warning(f"NVIDIA speech recognition not answering ({plain_error(e)}) -- using Google "

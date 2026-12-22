@@ -18,6 +18,7 @@ import config
 import stt_local
 import stt_nvidia
 import stt_groq
+import tts_local
 import tts_nvidia
 from logger import get_logger
 
@@ -356,7 +357,7 @@ def _synthesize_local(text: str) -> str:
 
 
 def voice_source() -> str:
-    """'nvidia', 'online' or 'windows' -- which voice the last line used (for Status)."""
+    """'own', 'nvidia', 'online' or 'windows' -- which voice the last line used (for Status)."""
     return _online["last"]
 
 
@@ -365,6 +366,16 @@ def synthesize(text: str) -> str:
     it). Online neural voice first; the Windows voice when that fails. Raises only when both
     fail. Bounded: a stalled connection must not hang the speaker."""
     prime_audio()   # device wakes while the sentence is being synthesised
+    if tts_local.enabled():
+        try:                                   # her own voice, made on this PC (tts_local.py)
+            path = tts_local.synthesize(text)
+            if _online["last"] != "own":
+                log.info("Voice: her own, on this PC.")
+            _online["last"] = "own"
+            return path
+        except Exception as e:
+            if tts_local.ready():
+                log.warning(f"Her own voice failed on a line ({type(e).__name__}: {str(e)[:120]}) -- the online voice says it")
     if tts_nvidia.enabled() and not tts_nvidia.resting():
         try:                                   # NVIDIA Magpie first (tts_nvidia.py): ~3x sooner than Edge
             path = tts_nvidia.synthesize(text)
@@ -493,7 +504,7 @@ def _with_deadline(fn, seconds):
     except concurrent.futures.TimeoutError:
         log.warning(f"Speech recognition took over {seconds:.0f} s -- using Google for this phrase")
         try:
-            stt_nvidia._state["resting_until"] = time.monotonic() + 60
+            stt_nvidia._state["resting_until"] = time.monotonic() + stt_nvidia._rest.failed(60)
         except Exception:
             pass
         return None

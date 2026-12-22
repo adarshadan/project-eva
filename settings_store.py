@@ -45,9 +45,11 @@ SETTINGS = [
        help="longer replies go to the bubble and the chat window"),
     _s("LONG_REPLY_TARGET", "Long replies go to", "choice", "Speech", choices=["bubble", "file"]),
     _s("BARGE_IN", "Talking over her stops her", "bool", "Speech"),
-    _s("TTS_BACKEND", "Her voice service", "choice", "Speech", choices=["nvidia", "edge"],
-       help="nvidia: NVIDIA Magpie with your model key (starts speaking sooner); edge: Microsoft Edge. "
+    _s("TTS_BACKEND", "Her voice service", "choice", "Speech", choices=["local", "nvidia", "edge"],
+       help="local: her own voice, made on this PC; nvidia: NVIDIA Magpie with your model key (starts speaking sooner); edge: Microsoft Edge. "
             "Either falls back to the other, then to the Windows voice"),
+    _s("TTS_LOCAL_STYLE", "Her own voice", "choice", "Speech", choices=["F4", "F1", "F2", "F3", "F5"],
+       help="used when her voice service is local"),
     _s("TTS_NVIDIA_VOICE", "NVIDIA voice", "choice", "Speech",
        choices=["Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Aria", "Magpie-Multilingual.EN-US.Jason",
                 "Magpie-Multilingual.EN-US.Mia.Calm"]),

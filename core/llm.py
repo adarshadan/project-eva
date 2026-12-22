@@ -19,7 +19,7 @@ import time
 
 import config
 import providers
-from logger import get_logger
+from logger import Rest, get_logger
 
 log = get_logger(__name__)
 
@@ -247,6 +247,7 @@ def set_abort(fn):
 # left, rested for a while, and the next one in the chain is asked. The last one may take its time.
 _WAIT = threading.local()                   # .first: seconds this call may wait for its first word (None: no limit)
 SLOW_REST_SECONDS = 120
+_slow = {}                                  # model -> logger.Rest
 
 
 class SlowStart(Exception):
@@ -595,12 +596,13 @@ def call(messages: list[dict], system_prompt: str, tools: list, attempts: int = 
                         log.info(f"Model now answering: {providers.describe(ref)}")
                     _last["ref"] = ref
                 _resting.pop(ref, None)
+                _slow.pop(ref, None)
                 return out
             except Exception as e:
                 last_error = e
                 _live("restart")
                 if isinstance(e, SlowStart):
-                    _resting[ref] = time.monotonic() + SLOW_REST_SECONDS
+                    _resting[ref] = time.monotonic() + _slow.setdefault(ref, Rest()).failed(SLOW_REST_SECONDS)
                     log.warning(f"Model {providers.describe(ref)} did not begin to answer in time ({e}) -- "
                                 f"asking {providers.describe(refs[i + 1])}")
                     break

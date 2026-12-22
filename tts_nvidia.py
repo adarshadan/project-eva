@@ -19,7 +19,7 @@ import time
 import wave
 
 import config
-from logger import get_logger, plain_error
+from logger import Rest, get_logger, plain_error
 
 log = get_logger(__name__)
 
@@ -29,6 +29,7 @@ RATE = 44100
 
 _state = {"service": None, "resting_until": 0.0}
 _lock = threading.Lock()
+_rest = Rest()
 
 
 def enabled() -> bool:
@@ -111,9 +112,10 @@ def synthesize(text: str, clock=time.monotonic) -> str:
             w.setframerate(RATE)
             w.writeframes(younger(audio, float(getattr(config, "TTS_YOUTH", 1.0) or 1.0)))
         log.info(f"NVIDIA voice: {len(text)} chars in {clock() - t:.2f} s")
+        _rest.worked()
         return path
     except Exception as e:
-        _state["resting_until"] = clock() + float(getattr(config, "TTS_NVIDIA_RETRY_SECONDS", 120))
+        _state["resting_until"] = clock() + _rest.failed(getattr(config, "TTS_NVIDIA_RETRY_SECONDS", 120))
         with _lock:
             _state["service"] = None
         log.warning(f"NVIDIA voice not answering ({plain_error(e)}) -- using the Edge voice for now")

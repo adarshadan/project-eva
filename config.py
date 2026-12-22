@@ -226,18 +226,21 @@ STT_ENGLISH_RETRY_MODEL = "parakeet-tdt-0.6b-v2"   # used when the main recognis
 
 # Edge neural voice. `edge-tts --list-voices` for the catalogue; names
 # follow <locale>-<Name>Neural, e.g. "en-GB-SoniaNeural", "en-US-GuyNeural".
-# 2026-12-22, the person: "a little more childish, the voice right now is very mature". Measured on their own samples:
-# Magpie Aria speaks at about 160 Hz, Mia at about 242 Hz, Edge Ana (a child's voice) at about 304 Hz.
-TTS_VOICE = "en-US-AnaNeural"
-TTS_PITCH_HZ = -25                  # the Edge voice, lowered a little so that it sits near Mia (0 = as recorded)
+# 2026-12-22: a child's voice (Ana) was tried here for a day's test and disliked ("real bad"). This is the voice she had.
+TTS_VOICE = "en-US-AriaNeural"
+TTS_PITCH_HZ = 0                    # the Edge voice raised or lowered (Hz); 0 = as recorded
 # 2026-10-28 (tools/tts_trial.txt): NVIDIA Magpie started speaking in ~0.5 s against 1.43 s for the Edge voice.
 # "nvidia" = Magpie first, then Edge, then the Windows voice; "edge" = as before.
-TTS_BACKEND = "nvidia"
-TTS_NVIDIA_VOICE = "Magpie-Multilingual.EN-US.Mia"      # also .Aria, .Jason; moods like .Mia.Calm
-TTS_YOUTH = 1.08                    # the NVIDIA voice made smaller and brighter: 1.0 = as recorded, 1.15 = a child
+# 2026-12-22: "local" = her own voice made on this PC (tts_local.py, voice F4, chosen by the person), then Edge, then Windows.
+TTS_BACKEND = "local"
+TTS_LOCAL_STYLE = "F4"              # F1..F5 women, M1..M5 men
+TTS_LOCAL_STEPS = 8                 # 5 = a third quicker, a little rougher
+TTS_LOCAL_SPEED = 1.05
+TTS_NVIDIA_VOICE = "Magpie-Multilingual.EN-US.Aria"     # also .Mia, .Jason; moods like .Mia.Calm
+TTS_YOUTH = 1.0                     # the NVIDIA voice made smaller and brighter: 1.0 = as recorded, 1.15 = a child
 TTS_NVIDIA_DEADLINE = 3.0           # seconds; 97 in 100 lines take under 1.1 s. Then the Edge voice says it
 TTS_NVIDIA_RETRY_SECONDS = 120
-MODEL_FIRST_TOKEN_SECONDS = 8      # a model that has not begun to answer by then is left for the next one (0 = wait)
+MODEL_FIRST_TOKEN_SECONDS = 6      # a model that has not begun to answer by then is left for the next one (0 = wait)
 # The Windows voice used when the online one is unreachable (any installed SAPI voice whose
 # name contains this; "Zira" is the female English voice every Windows 10/11 has).
 TTS_LOCAL_VOICE = "Zira"
@@ -465,7 +468,7 @@ STT_NVIDIA_MODEL = "parakeet-tdt-0.6b-v2"   # 2026-12-16: canary-1b is retired (
 STT_NVIDIA_FALLBACK_MODELS = ("whisper-large-v3",)   # tried at once when a model is gone
 STT_EAR = True                      # core/hearing_turns.Ear: who spoke, meant for her or not, joined turns
 STT_SPLIT_SPEAKERS = True           # one phrase with two voices is heard as two
-CHAT_SHOW_ON_VOICE = True           # a spoken turn shows the chat window beside her (keyboard untouched)
+CHAT_SHOW_ON_VOICE = False          # True: a spoken turn opens the chat window beside her. 2026-12-22, the person: "it randomly opens the chat window"
 STT_NVIDIA_RETRY_SECONDS = 60
 STT_GROQ_FALLBACK = True            # Groq's free Whisper when NVIDIA's recogniser fails (needs GROQ_API_KEY)
 STT_GROQ_MODEL = "whisper-large-v3-turbo"
