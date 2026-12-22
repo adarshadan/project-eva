@@ -94,6 +94,26 @@ def bind(name: str, fn: Callable):
         _TOOLS[name].fn = fn
 
 
+def as_declared(tool, args: dict) -> dict:
+    """Numbers and yes/no given as text become what the tool declares. minimize_window(window_handle="1509316") was told
+    "that window no longer exists", because the text never equals the number (2026-12-22 15:44)."""
+    out = dict(args)
+    for k, v in args.items():
+        kind = (tool.params.get(k) or {}).get("type") if isinstance(tool.params.get(k), dict) else None
+        if isinstance(v, str):
+            t = v.strip()
+            try:
+                if kind == "integer":
+                    out[k] = int(float(t)) if "." in t else int(t, 0)
+                elif kind == "number":
+                    out[k] = float(t)
+                elif kind == "boolean" and t.lower() in ("true", "false", "yes", "no"):
+                    out[k] = t.lower() in ("true", "yes")
+            except ValueError:
+                pass
+    return out
+
+
 def get(name: str) -> Optional[Tool]:
     with _LOCK:
         return _TOOLS.get(name)

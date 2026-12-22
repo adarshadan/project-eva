@@ -32,6 +32,9 @@ def install(ctx):
                 taps.remove(fn)
         return cancel
 
+    voice.ear_hooks(busy=lambda: runtime.agent.busy,
+                    on_unsure=lambda text: show_text('I hear someone else too. Say "Eva" if that was for me.', 3500))
+
     def start_listening():
         voice.start_always_listening(heard, on_error=on_mic_error)
 

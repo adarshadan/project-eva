@@ -70,7 +70,6 @@ VISION_MASK_OWN_WINDOWS = True
 # Each one's coordinate convention is measured once (vision.py, calibrate).
 # Names from NVIDIA's catalogue; one your key cannot use is skipped by itself.
 VISION_FALLBACK_MODELS = ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",   # the eye until 2026-10-17
-                          "qwen/qwen4-35b-a3b",          # gemma-4-31b answered 410 Gone (eva.log 2026-12-22 13:22)
                           "openrouter:nvidia/nemotron-3.5-super-vl:free",    # the same eye on another host
                           "openrouter:google/gemma-4-31b-it:free")
 # How the vision model's boxes are read: "auto" (measured per model, default),

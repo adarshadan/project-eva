@@ -332,6 +332,7 @@ class Agent:
         if extra:
             log.warning(f"{name}: dropping undeclared arguments {extra}")
             args = {k: v for k, v in args.items() if k in tool.params}
+        args = registry.as_declared(tool, args)
         log.info(f"Tool call: {name}({args})")
 
         # An administrator window cannot be acted on by a normal program
@@ -371,7 +372,8 @@ class Agent:
                 except (TypeError, ValueError):
                     sec_arg = 0.0
                 slow_after = max(deadline_mod.SLOW_SECONDS, sec_arg + 4.0)
-                out = deadline_mod.run_with_deadline(name, lambda: tool.fn(**args), tool.deadline, slow_after=slow_after)
+                out = deadline_mod.run_with_deadline(name, lambda: tool.fn(**args), tool.deadline, slow_after=slow_after,
+                                                     stopped=self._should_abort)
             else:
                 out = tool.fn(**args)
             if tool.record_step and self._record_step:

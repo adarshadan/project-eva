@@ -24,6 +24,7 @@ NAME = re.compile(r"\b(?:hey |hi |ok |okay )?(?:eva|ava|eve|iva|evah|ева)\b",
 
 FOLLOW_UP_SECONDS = 8.0       # an answer to her this soon after she finished is meant for her
 COMPANY_SECONDS = 30.0        # someone else heard this recently: the owner may be talking to them
+WITH_HER_SECONDS = 45.0       # the owner spoke to her this recently: they are in the middle of something together
 JOIN_SECONDS = 3.0            # an unfinished phrase waits this long for its rest
 ECHO_LAG = 0.5                # her voice reaches the microphone up to this late
 OVERHEARD_KEEP = 6
@@ -73,6 +74,12 @@ def unfinished_request(text):
         return False
     return bool(_OPENER.match(" ".join(t))) and t[-1] not in {"it", "that", "this", "them", "please", "now",
                                                                 "again", "up", "down", "on", "off", "back"}
+
+
+def _closed(text):
+    """The recogniser heard the sentence end: it wrote a full stop or a question mark after a whole sentence. "...the
+    Wi-Fi name which I'm connected to." was held back 7 s for a rest that never came (2026-12-22 15:42)."""
+    return bool(re.search(r"[.?!]$", (text or "").strip())) and len(words(text)) >= 6
 
 
 def request_like(text):
@@ -593,6 +600,8 @@ class Ear:
         self.lock = threading.RLock()
         self.log = []                                        # per phrase: (speaker, addressed, why)
         self.on_learnt = None
+        self.busy = lambda: False                            # voice.py: whether she is doing something for them now
+        self.last_to_her = None                              # when the owner last spoke to her
 
     # ---- learning ----
     def enrol(self, pcm, rate=SR):
@@ -646,7 +655,18 @@ class Ear:
         end = self.eva.last_end(ph.t1)
         if end is not None and (self.eva.speaking(ph.t0, ph.t1) or 0 <= ph.t0 - end <= FOLLOW_UP_SECONDS):
             return True, "answers her"
-        if any(ph.t0 - COMPANY_SECONDS <= t <= ph.t0 for t in self.heard_other):
+        company = any(ph.t0 - COMPANY_SECONDS <= t <= ph.t0 for t in self.heard_other)
+        n = len(words(strip_filler(text)))
+        try:
+            working = bool(self.busy())
+        except Exception:
+            working = False
+        if working and n >= 2 and (not company or request_like(text)):
+            return True, "said while she works for them"          # "I meant ...", "not that one": it is about the work
+        with_her = self.last_to_her is not None and 0 <= ph.t0 - self.last_to_her <= WITH_HER_SECONDS
+        if company and with_her and n >= 2 and request_like(text):
+            return True, "a request, in the middle of talking with her"
+        if company:
             return False, "someone else is in the conversation and she was not named"
         if not words(strip_filler(text)) and not re.search(r"\b(?:okay|ok|alright|right)\b", text, re.I):
             return False, "only filler"
@@ -674,7 +694,9 @@ class Ear:
                 rest = self._over_her(ph, text)
                 if rest:
                     speaker, why_spk, text = "owner", "spoke over her (her own words taken out)", rest
-            if speaker == "other":
+            if speaker == "other" and len(words(strip_filler(text))) >= 2:
+                # Words, not sounds: a creak or a far hum is nobody. 2026-12-22 15:42 and 15:43: such a sound, in which no
+                # word was heard, made the owner "someone in a conversation", and two plain requests were ignored.
                 self.heard_other.append(ph.t0)
             if not text:
                 self.log.append((speaker, False, "no words"))
@@ -697,7 +719,8 @@ class Ear:
                     self.held = None
                 turn = Turn(text, speaker, addressed, why, [ph], spk_why=why_spk)
             self.log.append((speaker, turn.addressed, f"{why}; {why_spk}"))
-            if (ph.continues or self.unfinished(turn.text) or unfinished_request(turn.text)) and JOIN_SECONDS > 0:
+            if (ph.continues or (not _closed(turn.text) and (self.unfinished(turn.text) or unfinished_request(turn.text)))) \
+                    and JOIN_SECONDS > 0:
                 self.held = (turn, ph.t1)
                 return out
             return out + self._release(turn)
@@ -738,6 +761,8 @@ class Ear:
             if turn.speaker != "eva":
                 self.overheard.append((turn.speaker, turn.text))
             return [turn]                      # returned so callers can keep it as context; not a request
+        if turn.speaker == "owner":
+            self.last_to_her = turn.phrases[-1].t1
         turn.overheard = list(self.overheard)
         self.overheard.clear()
         if turn.speaker == "owner" and turn.spk_why != "no voice learnt yet":

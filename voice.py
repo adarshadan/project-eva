@@ -1312,6 +1312,12 @@ _ear = {"ear": None, "ticker": None, "saying": "", "delivered": 0}
 OWNER_VOICE_PATH = os.path.join(os.path.expanduser("~"), ".eva", "hearing", "owner_voice.npz")
 
 
+def ear_hooks(busy=None, on_unsure=None):
+    """busy(): whether she is working for the person now. on_unsure(text): the owner spoke, and she took it to be meant
+    for somebody else -- shown, so that being ignored is never a mystery."""
+    _ear.update({k: v for k, v in (("busy", busy), ("on_unsure", on_unsure)) if v is not None})
+
+
 def _start_ear(on_heard, on_error=None):
     if not getattr(config, "STT_EAR", True):
         return None
@@ -1323,6 +1329,7 @@ def _start_ear(on_heard, on_error=None):
         ear = hearing_turns.Ear()
         ear.owner.load(OWNER_VOICE_PATH)
         ear.on_learnt = lambda: ear.owner.save(OWNER_VOICE_PATH)
+        ear.busy = lambda: bool(_ear.get("busy") and _ear["busy"]())
     except Exception:
         log.exception("Her ear could not start -- every phrase goes to her as before")
         return None
@@ -1362,6 +1369,11 @@ def _deliver(turn, on_heard):
         _ear["delivered"] += 1
     if not turn.addressed:
         log.info(f"Overheard ({turn.speaker}: {turn.why}; {turn.spk_why}): {turn.text!r}")
+        if turn.speaker == "owner" and "not named" in turn.why and _ear.get("on_unsure"):
+            try:
+                _ear["on_unsure"](turn.text)
+            except Exception:
+                log.exception("Could not say that a phrase was left aside")
         return
     log.info(f"Heard ({turn.speaker}: {turn.why}; {turn.spk_why}): {turn.text!r}")
     vl = _voice_level["vl"]

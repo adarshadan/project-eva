@@ -227,7 +227,7 @@ def list_windows(include_own: bool = False):
             out.append({"handle": w._hWnd, "title": w.title, "is_eva_herself": True})
             continue
         out.append({"handle": w._hWnd, "title": w.title,
-                    **({"eva_runs_in_it": "never close it"} if holds_eva(w._hWnd) else {})})
+                    **({"eva_runs_in_it": "do not close it; moving, minimising and resizing it is fine"} if holds_eva(w._hWnd) else {})})
     result = {"windows": out}
     if own and not include_own:
         result["note"] = f"{own} of Eva's own windows are not listed and must not be closed"

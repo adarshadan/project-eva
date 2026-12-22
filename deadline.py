@@ -39,7 +39,7 @@ def _stack_of(thread) -> str:
     return "".join(traceback.format_stack(frame)) if frame is not None else "(no frame)"
 
 
-def run_with_deadline(name: str, fn, seconds: float, slow_after: float = SLOW_SECONDS):
+def run_with_deadline(name: str, fn, seconds: float, slow_after: float = SLOW_SECONDS, stopped=None):
     """Runs fn() and returns its result, re-raising anything it raises. On
     timeout returns a failure dict instead."""
     box = {}
@@ -53,10 +53,21 @@ def run_with_deadline(name: str, fn, seconds: float, slow_after: float = SLOW_SE
     t = threading.Thread(target=target, name=f"tool-{name}", daemon=True)
     started = time.monotonic()
     t.start()
-    t.join(min(slow_after, seconds))
-    if t.is_alive() and seconds > slow_after:
+
+    def wait(limit):
+        """Until it is done, `limit` seconds are over, or the person said stop (a stop waited 40 s for a busy server,
+        2026-12-22 15:43)."""
+        end = time.monotonic() + limit
+        while t.is_alive() and time.monotonic() < end and not (stopped and stopped()):
+            t.join(min(0.2, max(0.01, end - time.monotonic())))
+
+    wait(min(slow_after, seconds))
+    if t.is_alive() and seconds > slow_after and not (stopped and stopped()):
         log.warning(f"Tool '{name}' still running after {slow_after:.0f}s. Where it is:\n{_stack_of(t)}")
-        t.join(seconds - slow_after)
+        wait(seconds - slow_after)
+    if t.is_alive() and stopped and stopped():
+        log.info(f"Tool '{name}' was left: the person said stop")
+        return {"ok": False, "stopped": True, "error": "stopped: the person said stop"}
     if t.is_alive():
         waited = time.monotonic() - started
         log.error(f"Tool '{name}' did not finish within {seconds:.0f}s (waited {waited:.0f}s) -- "
