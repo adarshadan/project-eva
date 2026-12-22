@@ -167,10 +167,16 @@ def install(ctx):
                       clear_hooks=[browser_agent.clear_abort, recorder.clear_abort],
                       on_task_result=on_task_result, on_message=on_message, on_moment=on_moment)
 
+    from core import own_life
+    if config.OWN_LIFE:
+        runtime._on_person = own_life.life().heard
+
     # ---- task cards in the chat window (core/task_card.py) ------------------------------
     def on_task_card(card, final):
         if final:
             history.put_card(card)
+            if config.OWN_LIFE:
+                own_life.life().task(card)          # how it really ended goes into her own day
             status = (card or {}).get("status")
             if status == "done":
                 bridge.fire(lambda: avatar.set_avatar_state("success"))

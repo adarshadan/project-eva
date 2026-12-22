@@ -26,6 +26,7 @@ import config
 import deadline as deadline_mod
 import permissions
 from core import checkpoints, elevation, llm, prompt, registry, replay, skills, toolbox
+from core import judgement
 from core import feeling as feeling_mod
 from core.results import (_argument_error, _cap_tool_result, _comms_tokens, _is_near_duplicate,
                           _normalise_result, _redact_secrets)
@@ -60,6 +61,7 @@ class TurnState:
     read_aloud: bool = False              # she chose "[read aloud]": the whole reply is spoken
     screen_steps: int = 0                 # on-screen steps she drove herself since the operator last ran
     handed_over_nudged: bool = False
+    judge: object = field(default_factory=judgement.Judgement)      # this request's plan, and what was tried
 
     def already_said(self, line: str) -> bool:
         return _normal(line) in self.said_text or _is_near_duplicate(line, self.said)
@@ -113,6 +115,7 @@ class Agent:
         # A skill goes straight into use only when the person asked for it in
         # this turn ("remember how to...", "save this as a skill"); anything
         # Eva decides to learn on her own waits for their review.
+        registry.bind("make_plan", lambda parts: self.turn.judge.make_plan(parts))
         registry.bind("operate_computer", self.operate)
         registry.bind("wait_for_person", self._wait_tool)
         registry.bind("save_skill", lambda name, description, instructions: skills.save_skill(
@@ -494,6 +497,12 @@ class Agent:
         except Exception:
             pass
         try:
+            plan = self.turn.judge.block() if getattr(config, "JUDGEMENT", True) else ""
+            if plan:
+                parts.append(plan)
+        except Exception:
+            log.exception("The plan could not be checked")
+        try:
             import browser_link
             live = browser_link.status()["browsers"]
             if live:
@@ -534,6 +543,7 @@ class Agent:
                 f"[{mode}, said while you were working] {text}\n[system] This changes or corrects what you are "
                 f"doing: take it into account from now on (it may override your plan). Stop only if they asked you to.{constraint}")})
             self.turn.text = f"{self.turn.text}\n{text}"
+            self.turn.judge.person_spoke()
         return bool(said)
 
     def _run(self, should_abort) -> Optional[str]:
@@ -633,7 +643,15 @@ class Agent:
                         "without evidence. Either check now (read the window back, look at the screen, list "
                         "the folder) or tell the person plainly what happened and what did not.")})
                     continue
-                return self._final(content)
+                open_parts = self._judge("before_report")
+                if open_parts:
+                    log.info(f"Judgement: not reported yet -- {open_parts[:200]}")
+                    self.messages.append({"role": "user", "content": open_parts})
+                    continue
+                honest = self._judge("honest", content, bool(_ADMITS.search(content or "")), default=content)
+                if honest != content:
+                    self.messages[-1] = {**assistant, "content": honest}
+                return self._final(honest)
 
             # A line said alongside tool calls is spoken now, while she works.
             line = clean_reply(content)
@@ -669,7 +687,11 @@ class Agent:
                     result = {"ok": False, "skipped": True,
                               "error": "not run: the person said something new while you were working -- re-plan"}
                 else:
-                    result = self.dispatch(tc["name"], tc["args"])
+                    acting = self._acts(tc["name"], tc["args"])
+                    result = self._judge("before", tc["name"], tc["args"], acting)
+                    if result is None:
+                        result = self.dispatch(tc["name"], tc["args"])
+                    self._judge("after", tc["name"], tc["args"], acting, result)
                 self.turn.tools.append((tc["name"], bool(result.get("ok"))))
                 self.turn.results.append((tc["name"], capabilities.effect_of(tc["name"], tc["args"]), result))
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"],
@@ -678,6 +700,29 @@ class Agent:
                 self._count_screen_step(tc["name"])
             self._stuck_check()
             self._handover_check()
+            ask = self._judge("wants_plan")
+            if ask:
+                self.messages.append({"role": "user", "content": ask})
+
+    def _judge(self, what, *args, default=None):
+        """One question to this turn's judgement (core/judgement.py). A fault there never stops the work."""
+        if not getattr(config, "JUDGEMENT", True) or self.turn.mode == "observation":
+            return default
+        try:
+            return getattr(self.turn.judge, what)(*args)
+        except Exception:
+            log.exception(f"Judgement failed ({what}) -- carrying on without it")
+            return default
+
+    @staticmethod
+    def _acts(name, args):
+        """Does this call change something outside herself?"""
+        from core.effects import Effect, Surface
+        try:
+            tool = registry.get(name)
+            return capabilities.effect_of(name, args) != Effect.OBSERVE and getattr(tool, "surface", None) != Surface.SELF
+        except Exception:
+            return False
 
     def _finish_trace(self, reply, crashed):
         """A failed task keeps its step-by-step replay (core/replay.py)."""
@@ -860,6 +905,12 @@ class Agent:
 
     def _context_block(self, text):
         parts = [self._memory_block(text)]
+        if getattr(config, "OWN_LIFE", True):
+            try:
+                from core import own_life
+                parts.append(own_life.life().prompt_block(text))
+            except Exception:
+                log.exception("Her own life could not be recalled -- continuing without it")
         try:
             parts.append(skills.LIBRARY.catalog())
         except Exception:

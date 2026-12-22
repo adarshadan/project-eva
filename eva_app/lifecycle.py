@@ -110,6 +110,15 @@ def start(ctx):
     # ---- start ----------------------------------------------------------------------------
     runtime.start()
 
+    woke = (None, None)
+    if config.OWN_LIFE:
+        try:
+            from core import own_life
+            own_life.life().woke()
+            woke = own_life.life().waking()         # she wakes knowing yesterday
+        except Exception:
+            log.exception("She could not remember yesterday")
+
     def welcome():
         avatar.play("wave", loop=False)
         if getattr(ctx, "welcome_due", False):
@@ -117,12 +126,23 @@ def start(ctx):
         elif ctx.key_missing:
             speaker.say("I don't have an API key yet. Right-click my tray icon and choose Set API key.")
         else:
-            speaker.say(random.choice(WELCOME))
+            said, offer = woke
+            if offer:
+                runtime.offer({"source": "own_life", "key": "unfinished", "task": offer["text"],
+                               "label": offer["text"][:60]}, said)
+            else:
+                speaker.say(said or random.choice(WELCOME))
     QTimer.singleShot(800, welcome)
     threading.Thread(target=ctx.start_listening, daemon=True).start()
 
     def goodbye():
         log.info("Shutting down.")
+        try:
+            from core import own_life
+            if config.OWN_LIFE:
+                own_life.life().slept()
+        except Exception:
+            pass
         # The goodbye below waits for speech on this thread by design; that is
         # not a stall worth a stack report (eva.log 2026-10-11 11:25:10).
         import gui_watchdog

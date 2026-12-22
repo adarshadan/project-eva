@@ -96,7 +96,18 @@ _ACTIVITY = {"editor": "writing or coding in an editor", "browser": "browsing th
              "other": "working in some other app"}
 
 
-def build_summary(snap, recent=(), last_mood=None, last_intention=None, since_say=None):
+def _her_day():
+    """What kind of day it has been (core/own_life.py): counts only, never what the jobs were."""
+    if not getattr(config, "OWN_LIFE", True) or _client is not None:
+        return []
+    try:
+        from core import own_life
+        return own_life.life().mind_lines()
+    except Exception:
+        return []
+
+
+def build_summary(snap, recent=(), last_mood=None, last_intention=None, since_say=None, day=()):
     """~10 lines of plain text for the model. Nothing but whitelisted values and fixed phrases."""
     h = float(snap.get("hour", 12.0))
     kind = snap.get("window_kind") if snap.get("window_kind") in WINDOW_KINDS else "other"
@@ -122,7 +133,7 @@ def build_summary(snap, recent=(), last_mood=None, last_intention=None, since_sa
         lines.append(f"Eva's last mood: {last_mood or 'none'}; last intention: {last_intention or 'none'}.")
     if since_say is not None:
         lines.append(f"Eva last spoke {int(since_say // 60)} min ago." if since_say < 3600 else "Eva has not spoken for a long while.")
-    return "\n".join(lines[:10])
+    return "\n".join(lines[:10] + list(day)[:2])
 
 
 PROMPT = """You are the inner mind of Eva, a cheerful, inquisitive, friendly and respectful AI companion who lives on the person's desktop as a small avatar. From the summary below decide how she feels and what she is inclined to do next.
@@ -333,7 +344,7 @@ class Mind:
         self.calls += 1
         since_say = None if self._last_say is None else now - self._last_say
         recent = [text for (at, text) in self.recent if now - at < 900]
-        prompt = build_prompt(build_summary(snap, recent, self.last_mood, self.last_intention, since_say))
+        prompt = build_prompt(build_summary(snap, recent, self.last_mood, self.last_intention, since_say, _her_day()))
         self._inflight = True
         if self.threaded:
             threading.Thread(target=self._work, args=(prompt,), daemon=True, name="eva-mind").start()

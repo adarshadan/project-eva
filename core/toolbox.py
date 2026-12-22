@@ -34,7 +34,7 @@ CORE = (
     # memory, skills, time
     "remember", "recall", "forget", "find_skill", "load_skill", "read_skill_file", "save_skill",
     "get_current_time", "notify", "schedule_reminder", "stop_activity",
-    "use_tools",
+    "use_tools", "make_plan",
 )
 
 GROUPS = {
@@ -80,8 +80,8 @@ GROUPS = {
                    ("watch_me", "stop_watching", "start_recording", "stop_recording", "list_recordings",
                     "run_recording")),
     "office": ("email drafts and calendar events", ("draft_email", "add_calendar_event")),
-    "self": ("your own past: failed tasks and their replays, forgetting everything",
-             ("failed_tasks", "show_failed_task", "forget_all")),
+    "self": ("your own past: what you did on a day, failed tasks and their replays, forgetting everything",
+             ("failed_tasks", "show_failed_task", "forget_all", "look_back")),
 }
 
 KEEP_TURNS = 3          # a group opened stays open for this many further turns

@@ -1940,3 +1940,27 @@ Measured in simulation: silent 0.21 s after he starts talking; first sound 2.03 
 **Not verified: his microphone, earbuds and speakers, the real voice service, how her body looks doing it.**
 If she stops for no reason, look in eva.log for "Somebody is talking over her" and raise `MARGIN` in core/floor.py.
 With the backup Edge voice her own sound is unknown, so she gives way only after the phrase, as before.
+
+## A physical body, her own life, judgement (2026-12-22)
+
+**A physical body.** `core/physical.py` (pure) plans an action as hands on a real edge plus a force: which edge, push or
+pull (is there room to stand behind it?), from the ground or in the air, how heavy (by area: heavy things go slowly and in
+heaves). `AvatarWidget.perform_physical / start_act / _act_tick` moves the window (`desktop_control.place_window`, posted,
+~60/s) and her in the same tick; the tool itself still runs afterwards, once, and is what gets verified. The page's TOUCH
+layer (`setTouch`, `touchStep` in web/avatar_3d.html) works out the body from it every frame: two-bone IK for hands and feet,
+planted feet that do not slide, balance into the force, effort, strain on her face. Nothing is a clip, so a new action needs
+only a contact, a force and a stance.
+Done this way: move, resize, minimise, maximise, restore, any click on an element or point, drag, scroll. On request or when idle:
+`play_with_window` lean, knock, peek, hang, wipe, nudge, hold_up. Off: `PHYSICAL_BODY = False`.
+Tests: tests/unit/test_physical.py. Seen: rendered with AvatarSample_B on a drawn desktop; the wrist stays 4-10 px behind the edge.
+
+**Her own life.** `core/own_life.py`, `~/.eva/own_life.json`: each finished task card's real verdict, thanks, complaints and what
+they were about. She wakes knowing yesterday and offers an unfinished job once; a complaint comes back to her when something like it is
+asked again; her mind gets counts only. No model is asked and secrets are removed before writing. Tool: `look_back`.
+
+**Judgement.** `core/judgement.py`, in the main loop: `make_plan` parts carry a check the framework makes itself (file, folder, window);
+a report is sent back at most twice while one fails, then says itself what is missing; an identical action that failed is not run again
+while nothing has changed; a job past three acting steps without a plan is asked for one, once. Off: `JUDGEMENT = False`.
+
+**Not verified:** all of it on the real PC -- real windows at his display scaling, how the free models use make_plan, and the scorecard.
+Run scorecard.bat twice, and once with `--set=JUDGEMENT=False`, before trusting that it helps.

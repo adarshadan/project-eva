@@ -5488,7 +5488,7 @@ def clip_names_match_what_the_clips_show():
                    ("spin_pose", "VRMA_05"), ("model_pose", "VRMA_06"), ("stretch", "VRMA_07")):
         assert f'{key}: "assets/vrma/{f}.vrma"' in html, key
     assert 'squat: "p_squat"' in html, "VRMA_07 is an arm stretch; the squat is procedural"
-    assert "vrmInstance.update(dt);" in html.split("applyCrossfade();", 1)[1][:400], \
+    assert "vrmInstance.update(dt);" in html.split("applyCrossfade();", 1)[1][:900], \
         "the pose is written before vrm.update(), not a frame late"
 
 

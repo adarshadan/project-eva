@@ -13,6 +13,31 @@ register("use_tools", "Open one or more tool GROUPS from the MORE TOOLS index, s
          surface=S.SELF, effect=E.OBSERVE, verb="none", embodied=False,
          describe=lambda a: "Getting more tools ready")
 
+# ---- judgement (core/judgement.py) and her own life (core/own_life.py) ----
+register("make_plan", "For a request with several parts: write down EVERY part and how it will show that it is done. Call it "
+         "first, together with your first real step (same message). The framework makes the checks itself and you cannot "
+         "report the job done while one fails. Call it again to change the plan. Not for a one-step request, a question or "
+         "chat.",
+         {"parts": {"type": "array", "description": "In order.", "items": {"type": "object", "properties": {
+             "do": STR("The part, in a few words."),
+             "check": STR("How it shows. 'seen' = you will look at the result yourself.",
+                          enum=["file_exists", "file_missing", "file_contains", "folder_contains", "window_open",
+                                "window_closed", "seen"]),
+             "target": STR("Full path of the file or folder, or words of the window's title."),
+             "text": STR("For file_contains / folder_contains: what must be in it.")}, "required": ["do", "check"]}}},
+         ["parts"], surface=S.SELF, effect=E.OBSERVE, verb="none", embodied=False, describe=lambda a: "Making a plan")
+register("look_back", "What you did on a day and how it went: jobs done, not finished, stopped, when the person was pleased or "
+         "not. For 'what did we do yesterday', 'what did you leave unfinished'.",
+         {"days_ago": INT("0 = today, 1 = yesterday (default).")},
+         surface=S.SELF, effect=E.OBSERVE, verb="look", embodied=False, fn=lambda days_ago=1: _look_back(days_ago),
+         describe=lambda a: "Thinking back")
+
+
+def _look_back(days_ago):
+    from core import own_life
+    return own_life.look_back(days_ago)
+
+
 # ---- skills ---------------------------------------------------------------------
 register("load_skill", "Read a skill from the SKILLS catalogue: the procedure for a kind of task. Call it "
          "before starting a task the catalogue covers, then follow it.",

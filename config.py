@@ -488,6 +488,8 @@ WEB_READER = "jina"
 # and is taken as your next request. False = only "stop" interrupts her.
 BARGE_IN = True
 PHYSICAL_BODY = True        # she pushes, pulls, lifts and presses real things with her hands (core/physical.py)
+JUDGEMENT = True            # plans with checks the framework makes, no blind repeats, honest reports (core/judgement.py)
+OWN_LIFE = True             # she remembers her own days: done, unfinished, thanked, told off (core/own_life.py)
 BARGE_IN_LIVE = True        # she stops the moment somebody talks over her, not after the phrase (core/floor.py)
 SPEAK_WHILE_THINKING = True # she says a reply's opening while the rest is still being written (core/live_reply.py)
 

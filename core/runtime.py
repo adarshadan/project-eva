@@ -133,6 +133,7 @@ class Runtime:
         self.longform = longform or LongForm()     # long replies: one spoken line, the text shown
         self._on_message = on_message or (lambda role, text: None)   # the chat window's history
         self._on_moment = on_moment or (lambda kind: None)          # her body reacting: thanked, greeted...
+        self._on_person = None          # fn(text) for every message from the person (eva_app/brain.py)
         self._show_text = show_text                 # (text, ms), thread-safe
         self._on_heard = on_heard or (lambda: None)
         self._stop_hooks = list(stop_hooks)         # e.g. browser_agent.request_abort
@@ -278,6 +279,11 @@ class Runtime:
             if is_stop_phrase(text):
                 self.stop()
                 return
+            if self._on_person is not None:
+                try:
+                    self._on_person(text)                    # her own life: thanked, told off (core/own_life.py)
+                except Exception:
+                    log.exception("Person hook failed")
             if self.pending_offer is not None and self._answer_offer(text, mode):
                 return
             if GREETING.match(text) and not self.agent.busy:
@@ -321,6 +327,16 @@ class Runtime:
             return False                      # something else: the offer simply lapses
         r = po["r"]
         speak = mode == "voice"
+        if r.get("source") == "own_life":          # a job she could not finish, offered again on waking
+            log.info(f"Unfinished job offered again: {kind}")
+            if kind == "accepted":
+                self.person_seq += 1
+                self._q.put((r["task"], mode, {}))
+            else:
+                from core import own_life
+                own_life.life().settle(r["task"])
+                self._reply("Alright, I'll leave it.", speak=speak)
+            return True
         if r.get("source") == "patrol":           # patrol.py: a finding she offered to fix
             import patrol
             patrol.patrol().feedback(r["key"], kind)
