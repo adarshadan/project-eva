@@ -63,6 +63,10 @@ def main() -> int:
     if "--check" in sys.argv:
         same = LOCK.exists() and LOCK.read_text(encoding="utf-8") == text
         print("requirements.lock matches this environment" if same else "requirements.lock is out of date")
+        if not same and LOCK.exists():
+            import difflib
+            old = LOCK.read_text(encoding="utf-8").splitlines()
+            print("\n".join(x for x in difflib.unified_diff(old, text.splitlines(), "requirements.lock", "installed", "", "", 0, "")))
         return 0 if same else 1
     LOCK.write_text(text, encoding="utf-8")
     print(f"wrote {LOCK.name}: {text.count('==')} packages")

@@ -91,3 +91,11 @@ def test_closing_her_ends_the_task():
     assert r.should_abort() and r.stop_requested()
     r._stop.clear()
     assert r.should_abort(), "and nothing clears it"
+
+
+def test_a_check_in_her_own_words_means_look():
+    from core.judgement import CHECKS, Judgement
+    j = Judgement()
+    assert j.make_plan([{"do": "go back", "check": "The Storage page is visible again", "target": "Settings"}])["ok"]
+    assert j.parts[0]["check"] == "seen" and j.parts[0]["text"] == "The Storage page is visible again"
+    assert not j.make_plan([{"do": "go back", "check": "windowopen", "target": "x"}])["ok"] and "seen" in CHECKS

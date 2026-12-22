@@ -82,6 +82,8 @@ class Judgement:
             do, check = " ".join(str(p.get("do") or "").split())[:160], str(p.get("check") or "seen").strip().lower()
             if not do:
                 continue
+            if check not in CHECKS and " " in check:
+                check, p = "seen", {**p, "text": p.get("text") or p.get("check")}   # said in her own words: she looks
             if check not in CHECKS:
                 return {"ok": False, "error": f"check must be one of {', '.join(CHECKS)} (part: {do!r})"}
             target, text = str(p.get("target") or "").strip(), str(p.get("text") or "")

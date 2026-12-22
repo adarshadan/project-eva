@@ -23,6 +23,7 @@ jobs:
       - name: Lock matches requirements.txt
         run: python tools/lock_requirements.py --check
       - name: Run checks
+        if: ${{ !cancelled() }}       # a stale lock turns the run red; it must not hide whether Eva works
         run: python run_checks.py
       - name: Soak (2,000 turns through the real pipeline)
         run: python tools/soak_test.py --turns 2000
