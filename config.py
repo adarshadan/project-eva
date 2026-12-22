@@ -231,7 +231,11 @@ TTS_VOICE = "en-US-AriaNeural"
 TTS_PITCH_HZ = 0                    # the Edge voice raised or lowered (Hz); 0 = as recorded
 # 2026-10-28 (tools/tts_trial.txt): NVIDIA Magpie started speaking in ~0.5 s against 1.43 s for the Edge voice.
 # "nvidia" = Magpie first, then Edge, then the Windows voice; "edge" = as before.
-TTS_BACKEND = "nvidia"
+# 2026-12-22: "local" = her own voice made on this PC (tts_local.py, voice F4, chosen by the person), then Edge, then Windows.
+TTS_BACKEND = "local"
+TTS_LOCAL_STYLE = "F4"              # F1..F5 women, M1..M5 men
+TTS_LOCAL_STEPS = 8                 # 5 = a third quicker, a little rougher
+TTS_LOCAL_SPEED = 1.05
 TTS_NVIDIA_VOICE = "Magpie-Multilingual.EN-US.Aria"     # also .Mia, .Jason; moods like .Mia.Calm
 TTS_YOUTH = 1.0                     # the NVIDIA voice made smaller and brighter: 1.0 = as recorded, 1.15 = a child
 TTS_NVIDIA_DEADLINE = 3.0           # seconds; 97 in 100 lines take under 1.1 s. Then the Edge voice says it

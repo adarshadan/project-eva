@@ -113,7 +113,7 @@ her ask about more with `CONFIRM_EFFECTS` in `config.py`.
 | Your voice, while the microphone is on | NVIDIA speech recognition |
 | What you ask, and the screen text needed to answer | NVIDIA's hosted models |
 | A screenshot, only when reading the screen as text is not enough | NVIDIA's hosted vision model |
-| What she says, to make her voice | NVIDIA, or Microsoft Edge as a backup |
+| What she says, to make her voice | Stays on your PC; Microsoft Edge only until her voice is downloaded, or as a backup |
 | Memory, chat history, settings and your key | They stay on your PC |
 
 These are the default settings. If a service is unavailable, a backup may be used. You can choose

@@ -109,6 +109,9 @@ def start(ctx):
 
     # ---- start ----------------------------------------------------------------------------
     runtime.start()
+    import tts_local
+    if tts_local.enabled():
+        tts_local.warm()                            # her own voice is read (once: downloaded) while she gets ready
 
     woke = (None, None)
     if config.OWN_LIFE:

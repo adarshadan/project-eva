@@ -37,4 +37,4 @@ nvidia-riva-client      # speech recognition with NVIDIA's free recognisers (stt
 # Semantic turn detection (turn_detect.py): Pipecat Smart Turn v3.2 ONNX + WhisperFeatureExtractor
 onnxruntime
 transformers
-
+supertonic              # her own voice, made on this PC (tts_local.py)
