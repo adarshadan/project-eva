@@ -438,6 +438,8 @@ AVATAR_SCALE = 0.575
 # Blinking, mouth movement while she speaks, and small head motion. Turn off if
 # it ever looks wrong; nothing else depends on it.
 AVATAR_LIFE = True
+FIRST_LOOK = True           # a start shows her picture from last time at once, until her body is drawn (first_look.py)
+LIGHT_CHARACTER = True      # draw her from a copy of character.glb with smaller pictures (avatar_light.py)
 # Values from the pose lab (run pose_lab.bat, adjust until she looks right, press
 # "Show settings", paste here). Empty = the built-in defaults.
 POSE_TUNING = {}

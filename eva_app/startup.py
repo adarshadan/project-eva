@@ -12,7 +12,7 @@ log = logger.get_logger("__main__")
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESTART_EXIT_CODE = 75        # run.bat: "start me again"
 
-CORE_MODULES = ("core.registry", "core.effects", "core.toolset", "core.agent", "core.runtime", "core.workers",
+CORE_MODULES = ("first_look", "avatar_light", "core.registry", "core.effects", "core.toolset", "core.agent", "core.runtime", "core.workers",
                 "core.speaker", "core.floor", "core.judgement", "core.own_life", "core.physical", "core.live_reply", "core.feeling", "stt_nvidia", "tts_nvidia", "core.llm", "core.prompt", "core.presence_impl", "core.gui",
                 "core.skills", "core.learning", "core.connections", "core.web_reach", "core.checkpoints", "core.activity",
                 "core.elevation", "core.longform", "crash_probe", "media", "render_setup", "chat_ui", "chat_store",
@@ -49,6 +49,30 @@ def _check_stage_padding():
         return ["STAGE_PAD_X/Y not found in web/avatar_3d.html"]
     js, py = (float(m.group(1)), float(m.group(2))), (avatar_ui.STAGE_PAD_X, avatar_ui.STAGE_PAD_Y)
     return [] if js == py else [f"STAGE_PAD mismatch: avatar_ui.py {py} vs avatar_3d.html {js}"]
+
+
+def load_modules(app, target=None):
+    """Imports every module on a thread while the Qt loop keeps running, so that her page loads and she is drawn
+    meanwhile (2026-12-22: 15 s of importing, then 11 s of windows, and only then did the page begin). Nothing is
+    installed yet, so the only things the loop can run are her own body and this wait."""
+    done = threading.Event()
+
+    def read():
+        try:
+            (target or startup_self_test)()
+        except Exception:
+            log.exception("Reading her modules failed")
+        finally:
+            done.set()
+        # The thread stays for good. Windows' automation library (pywinauto) makes COM objects while it is imported,
+        # and they, and every worker that relies on that COM apartment, die with the last thread in it. Until
+        # 2026-12-22 that thread was the main one.
+        threading.Event().wait()
+    threading.Thread(target=read, name="eva-load", daemon=True).start()
+    while not done.is_set():
+        app.processEvents()
+        done.wait(0.004)
+    app.processEvents()
 
 
 def startup_self_test(after_binding=False):
@@ -115,7 +139,10 @@ def install_qt_logging():
 
 
 def prepare():
-    """Everything before QApplication: crash diagnostics, renderer flags, the import check."""
+    """Everything before QApplication: crash diagnostics, scaling mode, renderer flags."""
+    import first_look
+    first_look.check(float(getattr(config, "AVATAR_SCALE", 0.5) or 0.5))
+    first_look.same_dpi_as_ever()
     logger.install_crash_diagnostics()
     _disable_console_quickedit()
     unclean = logger.previous_run_report()
@@ -139,7 +166,6 @@ def prepare():
              f"Qt graphics: {api}; preserve buffer: {getattr(config, 'AVATAR_PRESERVE_BUFFER', True)}; "
              f"fps: {getattr(config, 'AVATAR_FPS', 30)}"
              + (f"; from ~/.eva/render.json: {config.RENDER_OVERRIDE}" if getattr(config, "RENDER_OVERRIDE", None) else ""))
-    startup_self_test()
 
 
 def finish(app, code):

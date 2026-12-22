@@ -11,9 +11,6 @@ import time
 import sys
 import asyncio
 import os
-import edge_tts
-import edge_tts.communicate
-import edge_tts.constants
 from playsound import playsound
 import speech_recognition as sr
 
@@ -259,10 +256,20 @@ def is_speaking() -> bool:
 #      (api.msedgeservices.com, same token), and keep whichever worked.
 #   2. If the online voice still fails, speak with the Windows voice (SAPI, offline) and retry
 #      the online one only after ONLINE_RETRY_SECONDS, so a dead service costs nothing per line.
-_LEGACY_WSS = getattr(edge_tts.communicate, "WSS_URL", "")
-_TOKEN = getattr(edge_tts.constants, "TRUSTED_CLIENT_TOKEN", "6A5AA1D4EAFF4E9FB37E23D68491D6F4")
-_EDGE_WSS = ("wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1"
-             f"?Ocp-Apim-Subscription-Key={_TOKEN}")
+_wss = {}                       # {"legacy": the package's own address, "edge": the one Edge uses}
+
+
+def _edge():
+    """edge_tts, imported on first use (it brings a whole web client with it, and this voice is only the backup)."""
+    import edge_tts
+    import edge_tts.communicate
+    import edge_tts.constants
+    if not _wss:
+        token = getattr(edge_tts.constants, "TRUSTED_CLIENT_TOKEN", "6A5AA1D4EAFF4E9FB37E23D68491D6F4")
+        _wss.update(legacy=getattr(edge_tts.communicate, "WSS_URL", ""),
+                    edge="wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1"
+                         f"?Ocp-Apim-Subscription-Key={token}")
+    return edge_tts
 ONLINE_RETRY_SECONDS = 300
 _online = {"down_until": 0.0, "switched": False, "local_noted": False, "last": "online"}
 _online_lock = threading.Lock()
@@ -277,6 +284,8 @@ def _synthesize_online(text: str) -> str:
     fd, tmp_path = tempfile.mkstemp(suffix=".mp3")
     os.close(fd)
     try:
+        edge_tts = _edge()
+
         async def _generate():
             await edge_tts.Communicate(text, voice=config.TTS_VOICE).save(tmp_path)
         word_count = len(text.split())
@@ -298,11 +307,12 @@ def _online_attempt(text: str) -> str:
         if not _refused(e):
             raise
         with _online_lock:
+            edge_tts = _edge()
             current = edge_tts.communicate.WSS_URL
-            other = _LEGACY_WSS if current == _EDGE_WSS else _EDGE_WSS
+            other = _wss["legacy"] if current == _wss["edge"] else _wss["edge"]
             edge_tts.communicate.WSS_URL = other
         log.warning(f"Voice host refused ({e.__class__.__name__}: {str(e)[:60]}); trying "
-                    f"{'Edge' if other == _EDGE_WSS else 'the original'} voice host.")
+                    f"{'Edge' if other == _wss['edge'] else 'the original'} voice host.")
         path = _synthesize_online(text)
         if not _online["switched"]:
             _online["switched"] = True

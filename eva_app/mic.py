@@ -36,7 +36,11 @@ def install(ctx):
         voice.start_always_listening(heard, on_error=on_mic_error)
 
     # "Listening" only once the microphone is really being read
-    voice.on_capture_started(lambda: ctx.speaker_status(None))
+    def capture_started():
+        import first_look
+        first_look.mark("mic")
+        ctx.speaker_status(None)
+    voice.on_capture_started(capture_started)
 
     def toggle_mic():
         if mic["muted"]:

@@ -33,7 +33,13 @@ def _avatar_url():
     import config
     url = QUrl.fromLocalFile(os.path.join(WEB_DIR, "avatar_3d.html"))
     pdb = "1" if getattr(config, "AVATAR_PRESERVE_BUFFER", True) else "0"
-    url.setQuery(f"pdb={pdb}&fps={int(getattr(config, 'AVATAR_FPS', 30))}")
+    query = f"pdb={pdb}&fps={int(getattr(config, 'AVATAR_FPS', 30))}"
+    if getattr(config, "LIGHT_CHARACTER", True):
+        import avatar_light                          # the same character with smaller pictures, once it is made
+        light = avatar_light.ready()
+        if light:
+            query += "&char=" + bytes(QUrl.toPercentEncoding(QUrl.fromLocalFile(light).toString())).decode("ascii")
+    url.setQuery(query)
     return url
 
 
@@ -50,6 +56,7 @@ def _avatar_size():
 
 
 AVATAR_W, AVATAR_H = _avatar_size()
+START_XY = (200, 200)                 # where every start puts her (top left of her hit box)
 MIN_AVATAR_W, MIN_AVATAR_H = 60, 110  # floor for user resizing
 # The stage is this many times the character's size, centred on it, so
 # gestures (arms out, spins, hair) are never clipped. MUST match
@@ -79,6 +86,7 @@ class ConsoleLoggingPage(QWebEnginePage):
         self._on_context_lost = on_context_lost
         self.last_heartbeat = time.monotonic()
         self.beaten = False              # no heartbeat yet since the page last started loading
+        self.on_drawn = self.on_gestures = None      # set by AvatarWidget: plain functions, called on the GUI thread
         self.loadStarted.connect(self._on_load_started)
 
     def _on_load_started(self):
@@ -91,7 +99,13 @@ class ConsoleLoggingPage(QWebEnginePage):
         if message == "EVA_HEARTBEAT":
             self.last_heartbeat, self.beaten = time.monotonic(), True
             return
+        if message == "EVA_DRAWN":                   # her first real frame since this page loaded
+            if self.on_drawn:
+                QTimer.singleShot(0, self.on_drawn)
+            return
         log.info(f"[avatar web console] {message} (line {line})")
+        if message.startswith("VRMA gestures loaded") and self.on_gestures:
+            QTimer.singleShot(0, self.on_gestures)
         # A lost WebGL context leaves the character invisible with the page
         # otherwise alive -- confirmed in a real session, and Chromium did
         # not restore it by itself. Both Chromium's own message and ours
@@ -103,6 +117,7 @@ class ConsoleLoggingPage(QWebEnginePage):
         if "Error creating WebGL context" in message and not getattr(self, "_webgl_reported", False):
             self._webgl_reported = True
             cb = WEBGL_FAILED.get("cb")
+            WEBGL_FAILED["missed"] = not cb          # told while the features still load: lifecycle asks for it
             if cb:
                 QTimer.singleShot(0, _gui_owned(cb))
 
@@ -469,15 +484,17 @@ class AvatarWidget(QWidget):
         # recovery reload, for the same reason.
         self.view.loadFinished.connect(lambda *_: self._sync_stage(force=True))
         self.view.loadFinished.connect(lambda *_: self._push_gesture_settings())
+        self.view.page().on_drawn = lambda: self._first_frame_drawn()
+        self.view.page().on_gestures = lambda: self._gestures_in()
         self.resize(AVATAR_W, AVATAR_H)
-        self.move(200, 200)
+        self.move(*START_XY)
         # Where Eva started. Asked to "move back to your original
         # position" she had no record of it at all and guessed the centre
         # of the screen instead -- this gives go_home something real to
         # aim at. Feet-anchored, matching walk_to_screen's convention.
         # Updated whenever the person drags her somewhere -- see
         # ClickForwarder's release branch and remember_home below.
-        self.home_position = (200 + AVATAR_W // 2, 200 + AVATAR_H)
+        self.home_position = (START_XY[0] + AVATAR_W // 2, START_XY[1] + AVATAR_H)
 
         # ClickForwarder (global mouse hook, not a Qt event filter) is
         # constructed from main.py instead of here, since it needs
@@ -528,6 +545,68 @@ class AvatarWidget(QWidget):
 
     def paintEvent(self, event):
         QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 1))
+
+    # ---- the first moments (first_look.py) --------------------------------------------------------------
+    PICTURE_AFTER_MS = 25_000            # after the start's rush, when she stands quietly
+    PICTURE_TRIES = 20
+
+    def _first_frame_drawn(self):
+        import first_look
+        first_look.gone()                # the picture that stood in for her
+        first_look.mark("body")
+
+    def _gestures_in(self):
+        import first_look
+        first_look.mark("gestures")
+        if not getattr(self, "_picture_planned", False):
+            self._picture_planned = True
+            QTimer.singleShot(self.PICTURE_AFTER_MS, lambda: self._keep_picture(self.PICTURE_TRIES))
+
+    def _keep_picture(self, tries):
+        """One frame of her standing at ease, for the next start. Her place in it is where a start puts her, so
+        it does not matter where she is now."""
+        import config
+        if not getattr(config, "FIRST_LOOK", True) or tries <= 0:
+            return
+        busy = (self._walk_target or self._act or self._perch or self._glide or any(self._body.values())
+                or getattr(self, "_speaking_sent", False) or not self.isVisible()
+                or (self.width(), self.height()) != (AVATAR_W, AVATAR_H))
+        if busy:
+            QTimer.singleShot(15_000, lambda: self._keep_picture(tries - 1))
+            return
+
+        def got(url):
+            if not self._save_picture(url):
+                QTimer.singleShot(15_000, lambda: self._keep_picture(tries - 1))
+        self.view.page().runJavaScript("window.pictureOfHer ? pictureOfHer() : ''", got)
+
+    def _save_picture(self, url) -> bool:
+        import base64
+        import config
+        import first_look
+        from PySide6.QtGui import QImage
+        try:
+            if not url or not str(url).startswith("data:image/png;base64,"):
+                return False                             # she was moving
+            im = QImage.fromData(base64.b64decode(str(url).split(",", 1)[1]), "PNG")
+            k = self.stage.devicePixelRatioF()
+            sw, sh = int(AVATAR_W * STAGE_PAD_X), int(AVATAR_H * STAGE_PAD_Y)
+            x, y = START_XY[0] - (sw - AVATAR_W) // 2, START_XY[1] - (sh - AVATAR_H) // 2
+            w, h = round(sw * k), round(sh * k)
+            if im.isNull():
+                return False
+            if (im.width(), im.height()) != (w, h):
+                im = im.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            im = im.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+            px = bytes(im.constBits())[:w * h * 4]
+            if not first_look.worth_keeping(px):
+                return False
+            first_look.save(w, h, round(x * k), round(y * k), float(getattr(config, "AVATAR_SCALE", 0.5) or 0.5), px)
+            log.info(f"A picture of her for the next start: {w} x {h}.")
+            return True
+        except Exception:
+            log.exception("Could not keep a picture of her for the next start")
+            return True                                  # not again this time
 
     def _sync_stage(self, force: bool = False):
         """Keep the stage centred on the character, STAGE_PAD_X/Y times its
