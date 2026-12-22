@@ -21,15 +21,27 @@
      window.THREE) have been unreliable across recent versions -- this is
      the stable path Three.js has recommended for years, and QtWebEngine's
      Chromium is new enough to support import maps natively. -->
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
-    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3/lib/three-vrm.module.min.js",
-    "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3/lib/three-vrm-animation.module.min.js"
-  }
-}
+<!-- 2026-12-22: the libraries come from web/vendor (every start fetched them from the CDN before she could be
+     drawn). here.js proves that the folder is there; without it the same versions come from the CDN. -->
+<script src="vendor/here.js"></script>
+<script>
+(() => {
+  const cdn = 'https://cdn.jsdelivr.net/npm/';
+  const at = window.EVA_VENDOR ? {
+    three: './vendor/three/three.module.min.js', addons: './vendor/three/addons/',
+    vrm: './vendor/three-vrm/three-vrm.module.min.js',
+    anim: './vendor/three-vrm-animation/three-vrm-animation.module.min.js'
+  } : {
+    three: cdn + 'three@0.169.0/build/three.module.min.js', addons: cdn + 'three@0.169.0/examples/jsm/',
+    vrm: cdn + '@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js',
+    anim: cdn + '@pixiv/three-vrm-animation@3.6.1/lib/three-vrm-animation.module.min.js'
+  };
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports: { 'three': at.three, 'three/addons/': at.addons,
+    '@pixiv/three-vrm': at.vrm, '@pixiv/three-vrm-animation': at.anim } });
+  document.currentScript.after(map);
+})();
 </script>
 <script type="module">
 import * as THREE from 'three';
@@ -113,7 +125,9 @@ applyCameraFit();
 const RENDER_OPTS = (() => {
   const q = new URLSearchParams(location.search);
   const fps = parseInt(q.get('fps') || '30', 10);
-  return { pdb: q.get('pdb') !== '0', fps: (fps >= 10 && fps <= 120) ? fps : 30 };
+  const char = q.get('char') || '';      // a file on this PC only, never a web address
+  return { pdb: q.get('pdb') !== '0', fps: (fps >= 10 && fps <= 120) ? fps : 30,
+           char: /^file:\/\/\/[^?#]+\.glb$/i.test(char) ? char : '' };
 })();
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true,
                                            preserveDrawingBuffer: RENDER_OPTS.pdb });
@@ -542,7 +556,13 @@ function setupAnimeOverlays(vrm) {
   try {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
-    const gltf = await loader.loadAsync('assets/character.glb');
+    // The lighter copy avatar_light.py made of the same character (?char=...); if it cannot be read, the original.
+    let gltf = null;
+    if (RENDER_OPTS.char) {
+      try { gltf = await loader.loadAsync(RENDER_OPTS.char); if (!gltf.userData.vrm) gltf = null; }
+      catch (e) { gltf = null; console.error('The light copy of the character failed, using the original:', e && e.message); }
+    }
+    if (!gltf) gltf = await loader.loadAsync('assets/character.glb');
     const vrm = gltf.userData.vrm;
     if (vrm) {
       scene.remove(bot);
@@ -574,9 +594,13 @@ function setupAnimeOverlays(vrm) {
       const vrmaLoader = new GLTFLoader();
       vrmaLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
       const entries = Object.entries(VRMA_FILES);
-      const results = await Promise.allSettled(entries.map(([, path]) => vrmaLoader.loadAsync(path)));
-      results.forEach((result, i) => {
-        const [key] = entries[i];
+      // She is drawn first, then the clips come in one by one between frames: reading all seven at once held
+      // up her first frame by seconds (2026-12-22). A page that is not being drawn does not wait for ever.
+      const pause = (ms) => new Promise(r => setTimeout(r, ms));
+      for (let waited = 0; !drawnSaid && waited < 5000; waited += 30) await pause(30);
+      for (const [key, path] of entries) {
+        await pause(30);
+        const [result] = await Promise.allSettled([vrmaLoader.loadAsync(path)]);
         if (result.status === 'fulfilled') {
           const vrmAnimation = result.value.userData.vrmAnimations?.[0];
           if (vrmAnimation) {
@@ -587,7 +611,7 @@ function setupAnimeOverlays(vrm) {
         } else {
           console.error(`VRMA "${key}" failed to load:`, result.reason && result.reason.message);
         }
-      });
+      }
       console.log('VRMA gestures loaded:', Object.keys(gltfClips).join(', ') || '(none)');
       window.EVA_READY = true;   // the model and its clips are in (tools/flicker_bench.py waits for this)
     } else {
@@ -3659,6 +3683,15 @@ function endVrmGesture() {
 let lastFrameMs = 0;
 let lastHeartbeatMs = 0;
 let renderFailures = 0;
+let drawnSaid = false;
+// One frame of her standing at ease, as a PNG data URL, or '' while she is doing anything. avatar_ui.py keeps it:
+// the next start shows it at once, until this page has drawn her (first_look.py).
+window.pictureOfHer = function () {
+  if (!usingGltf || vrmGestureActive || procGesture || activity !== 'idle' || life.speaking || life.blinkStart >= 0) return '';
+  if (Math.abs(currentCamH - fitTargetBase.h) > 0.01) return '';
+  renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+};
 function tick() {
   requestAnimationFrame(tick);
   const nowMs = performance.now();
@@ -3749,6 +3782,10 @@ function tick() {
   // recovery; this just stops the log flood while that's pending.
   try {
     renderer.render(scene, camera);
+    if (!drawnSaid && (usingGltf || bot.visible)) {     // her first real frame: the picture that stood in for her can go
+      drawnSaid = true;
+      console.log('EVA_DRAWN');
+    }
   } catch (err) {
     renderFailures++;
     if (renderFailures === 1 || renderFailures === 30) {

@@ -19,10 +19,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "windows:dpiawareness=1")
 
 import sys
 
+# She is there at once: her picture from last time, before anything heavy is read (first_look.py).
+if __name__ == "__main__" and "--selftest" not in sys.argv:
+    try:
+        import first_look
+        first_look.show()
+    except Exception:
+        pass                             # a start without the picture is a start all the same
+
 import logger  # file+console logging and crash hooks; import first
 log = logger.get_logger(__name__)
 
 import config  # noqa: E402
+import first_look  # noqa: E402
 
 from eva_app.startup import (CORE_MODULES, RESTART_EXIT_CODE, startup_self_test,  # noqa: E402,F401
                              _check_stage_padding)
@@ -43,16 +52,11 @@ def main():
         sys.exit(0)
 
     from eva_app import startup
-    startup.prepare()                    # crash reports, renderer flags, every module imports
+    startup.prepare()                    # crash reports, renderer flags
 
     # avatar_ui (and with it Qt WebEngine) must be imported before the QApplication exists.
     from PySide6.QtWidgets import QApplication
     from avatar_ui import AvatarWidget, RadialMenu
-    from core.gui import GuiBridge
-    import providers
-    from eva_app.context import Ctx
-    from eva_app import (status, feeling, brain, helpers, activities, browser, mic, conversation, housekeeping, reach, lifecycle,
-                         tray, own_windows, schedule, life, welcome)
 
     app = QApplication(sys.argv)
     # Her own windows (body, chat, bubbles) are tool windows, which Qt does not count: closing
@@ -61,8 +65,17 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     startup.install_qt_logging()
 
+    # Her body first: it loads and draws itself while a thread reads every other module.
     avatar = AvatarWidget()
     avatar.show()
+    startup.load_modules(app)
+
+    from core.gui import GuiBridge
+    import providers
+    from eva_app.context import Ctx
+    from eva_app import (status, feeling, brain, helpers, activities, browser, mic, conversation, housekeeping, reach, lifecycle,
+                         tray, own_windows, schedule, life, welcome)
+
     menu = RadialMenu(avatar)
     bridge = GuiBridge()
     log.info(f"Avatar geometry: widget={avatar.size().width()}x{avatar.size().height()} "
@@ -95,6 +108,7 @@ def main():
     # so this check sees them all (open_settings was once reported unbound: checked too early).
     startup_self_test(after_binding=True)
 
+    first_look.mark("features")
     lifecycle.start(ctx)                 # runtime, greeting, microphone, goodbye on quit
     app._eva_timers = tuple(ctx.timers)  # every timer stays referenced for the life of the app
     startup.finish(app, app.exec())      # the relaunch a Restart asked for, or the exit

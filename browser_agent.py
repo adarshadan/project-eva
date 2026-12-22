@@ -21,12 +21,10 @@ import threading
 import socket
 import ipaddress
 from urllib.parse import urlparse
-import requests
 
 from logger import get_logger
 
 log = get_logger(__name__)
-from playwright.sync_api import sync_playwright
 
 import config
 import finance_guard
@@ -168,6 +166,7 @@ def _ensure_browser(browser: str = ""):
             except Exception:
                 pass
             _browser = _pw = _page = None
+    from playwright.sync_api import sync_playwright      # here, not at the top: a start does not need it
     _pw = sync_playwright().start()
 
     # A PERSISTENT profile, not a fresh ephemeral one per launch.
@@ -810,6 +809,7 @@ def agent_message(endpoint: str, payload: dict):
         log.warning(f"agent_message BLOCKED for {endpoint!r}: {why}")
         return {"ok": False, "error": f"refusing to send to {endpoint}: {why}"}
     log.info(f"agent_message POST -> {endpoint!r}")
+    import requests
     resp = requests.post(endpoint, json=payload, timeout=10)
     resp.raise_for_status()
     body = resp.text[:config.AGENT_MESSAGE_MAX_RESPONSE_CHARS]

@@ -6,11 +6,13 @@ import threading
 import time
 
 import config
+import first_look
 import logger
 
 log = logger.get_logger("__main__")
 
 WELCOME = ["Hello! I'm Eva, ready when you are.", "Hi there! Good to see you.", "Welcome back!"]
+LIGHT_AFTER_SECONDS = 45      # the lighter character is made well after the start's rush
 GOODBYE = ["Goodbye!", "See you soon!", "Take care!"]
 
 
@@ -46,6 +48,8 @@ def install(ctx):
         QTimer.singleShot(300, restart)
 
     _aui.WEBGL_FAILED["cb"] = lambda: on_webgl_failed()
+    if _aui.WEBGL_FAILED.get("missed"):                      # her page said so before this was here (startup.load_modules)
+        QTimer.singleShot(0, lambda: on_webgl_failed())
 
     def restart():
         """Restart cleanly: every window disappears AT ONCE, Qt and its web
@@ -161,6 +165,20 @@ def start(ctx):
             if getattr(ctx.file_index, "INDEX", None) is not None:
                 ctx.file_index.INDEX.close()
     app.aboutToQuit.connect(goodbye)
+
+    # How long it took, in one line, and the lighter character for the next start -- once she is up and quiet.
+    def started():
+        line = first_look.report()
+        if line:
+            log.info(line)
+            first_timer.stop()
+    first_timer = ctx.gui_timer(1000, started)
+    QTimer.singleShot(90_000, lambda: [log.info(x) for x in [first_look.report(force=True)] if x])
+    if getattr(config, "LIGHT_CHARACTER", True):
+        import avatar_light
+        light = threading.Timer(LIGHT_AFTER_SECONDS, avatar_light.make)
+        light.daemon, light.name = True, "eva-light-character"
+        light.start()
 
     # Ctrl+C reaches Qt's loop promptly on Windows only with a ticking timer.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
