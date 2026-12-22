@@ -524,6 +524,11 @@ def _input_target(act, obs):
 _LINE_ROLES = ("field", "combo box", "spinner", "edit", "text field", "search box")   # one line: typing replaces
 
 
+def _line_target(act, obs):
+    n = _mark_number(act.get("mark"))
+    return any(m.get("n") == n and str(m.get("role") or "").lower() in _LINE_ROLES for m in (obs or {}).get("marks") or [])
+
+
 def _norm_text(s):
     return " ".join(str(s or "").split()).casefold()
 
@@ -970,7 +975,8 @@ class Operator:
             self._zoom_shown = False
         if vision_down and route.mode == "text":
             self._zoom_shown = False                   # a look that cannot be had is not pending
-        if self.score.dropped() and route.mode != "ask":
+        # One slip is put right by herself, with the strong model and the review; the person is asked when that fails too.
+        if self.score.dropped() and route.mode != "ask" and self._recovering >= 2:
             # points lost without a verified step: the screen changing is not progress (design review, Q2)
             route = router.Route("ask", "strong", f"stuck: the score fell {self.score.best_since_progress - self.score.total}"
                                                   " points without a verified step")
@@ -1055,6 +1061,11 @@ class Operator:
             history.append(f"asked the person: {q!r} -- they said: {answer!r}")
             return None
         planned, now, progress, failed = tobs, tobs, False, False
+        for a, b in zip(acts, acts[1:]):
+            # "click the file name, type list.txt": the text goes into that box, in place of what it holds
+            # (2026-12-22 14:41: "shirts.txt" + "eva-lunch-test-2.txt" in one name)
+            if a["action"] == "click" and b["action"] == "type" and b.get("mark") is None and _line_target(a, tobs):
+                b["mark"] = a["mark"]
         for i, act in enumerate(acts):
             if self.should_stop():
                 return self._end(False, "stopped: the person said stop", steps, history, notes, stopped=True)
@@ -1265,6 +1276,7 @@ class Operator:
             return self._end(False, f"stuck, waiting for you: {q}", steps, history, notes, needs_person=q)
         history.append(f"I was stuck and asked the person -- they said: {answer!r}")
         self._text_misses, self._recovering, self._failures = 0, 0, []
+        self.score.best_since_progress = self.score.total      # a new start: or she asks the same again, answer unused
         return None
 
     def _fail(self, act, result, before, after, done_text):

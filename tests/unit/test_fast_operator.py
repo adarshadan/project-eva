@@ -652,3 +652,32 @@ def test_a_prediction_that_came_true_is_told_as_confirmed():
     r = o.run("save it")
     told = m.asked[1][1]
     assert r["ok"] and "as predicted" in told and "not confirmed" not in told.split("GOAL")[-1], told[-900:]
+
+
+def _named(value):
+    return dict(mark(1, "combo box", "File name:", 200, 100), state=f"value: {value}" if value else "")
+
+
+def test_text_after_a_click_on_a_box_replaces_what_it_holds():
+    """2026-12-22 14:41: the plan clicked the file name and typed without naming the box: 'shirts.txteva-lunch-test-2.txt'."""
+    boxes = screen("Save as", [_named("shirts.txt")] + FORM[1:])
+    held = op.field_value(boxes["marks"][0])
+    pc = FakePC([boxes])
+    o = make(pc, FakeModel([{"actions": [{"action": "click", "mark": 1}, {"action": "type", "text": "list.txt"}]}]
+                           + [{"action": "stuck", "say": "enough"}] * 6))
+    o.run("save it as list.txt")
+    tools = [(t, a.get("keys") or a.get("text")) for t, a in pc.calls]
+    assert held and ("send_hotkey", "ctrl+a") in tools, (held, tools)
+    assert tools.index(("send_hotkey", "ctrl+a")) < tools.index(("type_text", "list.txt"))
+
+
+def test_the_persons_answer_is_used_not_asked_for_again():
+    """2026-12-22 14:42: stuck, answered, and stuck again at once with the same question."""
+    asked = []
+    pc = FakePC([screen("Form", FORM)])
+    m = FakeModel([{"action": "done", "say": "done"}] * 3)
+    o = make(pc, m, wait_person=lambda q: asked.append(q) or "press Submit")
+    o.score.best_since_progress = o.score.total + 100
+    o._recovering = 2
+    run = o._ask_when_stuck("send it", [], [], [])
+    assert run is None and len(asked) == 1 and not o.score.dropped() and o._recovering == 0
