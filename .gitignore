@@ -1,7 +1,10 @@
 venv/
 __pycache__/
 *.pyc
-web/assets/
+# her character is here (it may be passed on); the motion clips may not be, so they stay on each PC
+web/assets/*
+!web/assets/character.glb
+!web/assets/README.md
 eva.log*
 *.log
 *_result.txt

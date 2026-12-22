@@ -67,14 +67,12 @@ git clone https://github.com/adarshadan/project-eva
 cd project-eva
 ```
 
-**2. Give her a body**
+**2. Optional: add her gestures**
 
-The character file is not in this repository. Download **AvatarSample_B** by the VRoid Project from
-[VRoid Hub](https://hub.vroid.com) as a `.vrm` file and save it as `web\assets\character.glb`.
-Without it Eva still runs, as a simple drawn shape.
-
-Optional: put the seven clips of the free
-[VRoid motion pack](https://vroid.booth.pm/items/5512385) in `web\assets\vrma\` for her dances and poses.
+Her body comes with the code. For her waves, twirls and poses, download the free
+[VRoid motion pack](https://vroid.booth.pm/items/5512385) and put its seven `.vrma` files in
+`web\assets\vrma\`. Its terms do not allow the clips to be passed on here. Without them she still
+walks, works and uses her hands.
 
 **3. Start her**
 
