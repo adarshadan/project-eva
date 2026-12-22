@@ -171,6 +171,47 @@ def is_own_window(hwnd: int) -> bool:
     return _window_pid(hwnd) == os.getpid()
 
 
+def _console_windows():
+    """(the handle of the command window Eva was started in, its class, the window that shows it). Zeros without one."""
+    try:
+        k, u = ctypes.windll.kernel32, ctypes.windll.user32
+        k.GetConsoleWindow.restype = u.GetAncestor.restype = ctypes.c_void_p
+        h = k.GetConsoleWindow()
+        if not h:
+            return 0, "", 0
+        return int(h), _window_class(h), int(u.GetAncestor(ctypes.c_void_p(h), 3) or 0)      # 3: the owner at the root
+    except Exception:
+        return 0, "", 0
+
+
+def _window_class(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(128)
+    ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(int(hwnd)), buf, 128)
+    return buf.value
+
+
+def holds_eva(hwnd) -> bool:
+    """Whether this is the command window Eva runs in: closing it ends her. 2026-12-22 14:07:58: asked to close Claude
+    Code, which had opened in that window, she closed it -- "suddenly she crashed". In Windows Terminal the console
+    itself is hidden and the terminal's window owns it; where that owner cannot be read, any terminal window may be it."""
+    try:
+        hwnd = int(hwnd or 0)
+        console, kind, shown_in = _console_windows()
+        if not hwnd or not console:
+            return False
+        if hwnd in (console, shown_in):
+            return True
+        return (kind == "PseudoConsoleWindow" and shown_in in (0, console)
+                and _window_class(hwnd) == "CASCADIA_HOSTING_WINDOW_CLASS")
+    except Exception:
+        return False
+
+
+HOLDS_EVA = ("Eva herself runs in that command window: closing it would end her. Nothing was closed; do not close it "
+             "another way. Tell the person so. If another program is open in it in its own tab, they can close that "
+             "tab with its x; a window of its own can be closed as usual.")
+
+
 def list_windows(include_own: bool = False):
     """The person's windows. Eva's own are excluded by default -- they are
     not something she was ever asked to act on, and listing them is what
@@ -185,7 +226,8 @@ def list_windows(include_own: bool = False):
                 continue
             out.append({"handle": w._hWnd, "title": w.title, "is_eva_herself": True})
             continue
-        out.append({"handle": w._hWnd, "title": w.title})
+        out.append({"handle": w._hWnd, "title": w.title,
+                    **({"eva_runs_in_it": "never close it"} if holds_eva(w._hWnd) else {})})
     result = {"windows": out}
     if own and not include_own:
         result["note"] = f"{own} of Eva's own windows are not listed and must not be closed"
@@ -1884,6 +1926,9 @@ def send_hotkey(keys: str, window_handle: int = None):
             return {"ok": False, "error": f"could not bring that window to the front first: "
                                           f"{res.get('error')}"}
 
+    if combo in _CLOSING_KEYS | {"ctrl+c", "ctrl+break"}:           # Ctrl+C in her command window ends her too
+        if holds_eva(_foreground_handle()[0]):
+            return {"ok": False, "error": HOLDS_EVA}
     if combo in _CLOSING_KEYS:
         # Whatever is in front right now is what will receive this. If it
         # is Eva, the session ends here -- which is exactly what happened.
@@ -1909,6 +1954,8 @@ def close_window(window_handle: int, force: bool = False):
     killed."""
     if is_own_window(window_handle):
         return {"ok": False, "error": "that window belongs to Eva herself -- refusing to close it."}
+    if holds_eva(window_handle):
+        return {"ok": False, "error": HOLDS_EVA}
     title = None
     for w in gw.getAllWindows():
         if w._hWnd == window_handle:

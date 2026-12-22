@@ -45,7 +45,8 @@ class Names:
     def __init__(self, common=COMMON, path=None):
         self.path, self.lock = path, threading.Lock()
         self.words = {w.lower(): w for w in common}         # lower case -> as written
-        self.learnt, self.misheard = {}, {}                 # spelled by the person; what was heard -> which name
+        # "clot code window", 2026-12-22 14:07; the person's own are added when they spell a word
+        self.learnt, self.misheard = {}, {"clot": "claude", "clod": "claude", "clawed": "claude", "plod": "claude"}                 # spelled by the person; what was heard -> which name
         self.loaded = False
 
     # ---- where the names come from ----

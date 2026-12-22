@@ -134,6 +134,31 @@ def _app_paths_registry(exe: str):
     return None
 
 
+def _command_line_tool(path: str) -> bool:
+    """A program that lives in a command window (a script, or an .exe built for the console), Windows' own left out."""
+    low = str(path or "").lower()
+    if "\\windows\\" in low and "\\windowsapps\\" not in low:
+        return False
+    if low.endswith((".cmd", ".bat", ".ps1")):
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        at = int.from_bytes(head[60:64], "little")
+        return head[:2] == b"MZ" and head[at:at + 4] == b"PE\0\0" and head[at + 92:at + 94] == b"\x03\0"
+    except OSError:
+        return False
+
+
+def _app_called(name: str):
+    """The installed app with exactly this name, or None."""
+    for kind, via, pool in (("lnk", "Start Menu", _start_menu_shortcuts), ("appid", "installed app", _store_apps)):
+        for title, target in pool():
+            if _norm(title) == _norm(name):
+                return {"kind": kind, "target": target, "via": f"{via} ({title})"}
+    return None
+
+
 def _start_menu_shortcuts():
     out = []
     roots = [os.path.expandvars(r"%ProgramData%\Microsoft\Windows\Start Menu\Programs"),
@@ -204,6 +229,11 @@ def resolve(name: str):
         return {"kind": "path", "target": expanded, "via": "given path"}
     key = _norm(raw).replace(" ", "")
     on_path = shutil.which(raw) or shutil.which(key)
+    if on_path and _command_line_tool(on_path):
+        # 2026-12-22 14:07: "open the Claude desktop" started `claude`, the command-line tool, not the app of that name
+        app = _app_called(raw)
+        if app:
+            return app
     if on_path:
         return {"kind": "path", "target": on_path, "via": "PATH"}
     reg = _app_paths_registry(key)
@@ -231,7 +261,9 @@ def resolve(name: str):
 def start(resolved: dict, argument: str = ""):
     """Starts a resolved target. Raises on failure."""
     kind, target = resolved["kind"], resolved["target"]
-    flags = 0
+    # Without this a command-line program starts INSIDE Eva's own command window (2026-12-22: Claude Code did; asked to
+    # close it, she closed the window she runs in, and herself with it).
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     if kind == "uri":
         os.startfile(target)  # noqa -- Windows only: opens Settings pages, mailto:, shell: folders
         return
