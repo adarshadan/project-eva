@@ -517,6 +517,10 @@ class AvatarWidget(QWidget):
         self._perch = None
         self._perch_timer = QTimer(self)
         self._perch_timer.timeout.connect(self._perch_tick)
+        self._act = None                                     # the physical act under way (core/physical.py)
+        self._act_timer = QTimer(self)
+        self._act_timer.setTimerType(Qt.PreciseTimer)
+        self._act_timer.timeout.connect(self._act_tick)
         self._glide = None
         self._glide_timer = QTimer(self)
         self._glide_timer.setTimerType(Qt.PreciseTimer)
@@ -951,6 +955,7 @@ class AvatarWidget(QWidget):
         self._walk_target = None
         self._walk_on_arrive = None
         self._set_locomotion(False, 0)
+        self.stop_act()
 
     # ---------------- speech ----------------
     def _bubble_anchor(self):
@@ -1099,7 +1104,7 @@ class AvatarWidget(QWidget):
         except Exception:
             pass
 
-    def walk_to(self, x: int, y: int, on_arrive=None, speed: int = 8, anchor: str = "feet"):
+    def walk_to(self, x: int, y: int, on_arrive=None, speed: int = 8, anchor: str = "feet", for_act: bool = False):
         """Walk so that (x, y) is under the character's feet (anchor="feet")
         or beside its reaching hand (anchor="hand", used before clicking a
         real screen element). The destination is clamped into the USABLE
@@ -1108,6 +1113,8 @@ class AvatarWidget(QWidget):
         walk_to_screen, and clamping against the full screen geometry could
         strand her behind the taskbar with no way back except a manual drag.
         """
+        if not for_act:
+            self.stop_act()                       # she lets go of what she holds before going elsewhere
         if self._body["sitting"]:
             self.stand_up(animate=False)          # she gets up before going anywhere
         w, h = self.width(), self.height()
@@ -1301,6 +1308,134 @@ class AvatarWidget(QWidget):
             return
         self.walk_to(feet_x, feet_y, on_arrive=arrived, speed=7)
 
+
+    # ---------------- doing things with her hands and her weight (core/physical.py) ----------------
+    def perform_physical(self, name, args, handle=None, point=None, on_ready=None):
+        """Plans the action as something physical and does it. on_ready(did) is called when the real action should
+        happen: at the press for a click, once the window has arrived for a move. did=False: nothing physical about
+        it (or nowhere to stand) -- the caller falls back to walking over and gesturing."""
+        ready = _gui_owned(on_ready) if on_ready else (lambda did: None)
+        try:
+            act, mover = self._plan_physical(name, args, handle, point)
+        except Exception:
+            log.exception("Could not plan the physical way to do %s", name)
+            act = None
+        if act is None:
+            ready(False)
+            return
+        log.info(f"Physical: {name} -> {act.kind} ({act.total:.1f} s)")
+        self.start_act(act, mover, ready)
+
+    def _plan_physical(self, name, args, handle, point):
+        import desktop_control as dc
+        from core import physical
+        k = _dpr()                                           # Win32 answers in physical pixels, Qt works in logical ones
+        frame = dc.window_frame(handle) if handle else None
+        if name == "scroll" and frame is None:
+            r = dc.get_foreground_rect()
+            frame = {"rect": r, "inset": (0, 0, 0, 0), "normal": True} if r else None
+        rect = tuple(v / k for v in frame["rect"]) if frame else None
+        body, screen = physical.Body(self.width(), self.height()), _screen_rect()
+        if point is not None:
+            return physical.press(point[0] / k, point[1] / k, screen, body), None
+        a = {n: (v / k if isinstance(v, (int, float)) and not isinstance(v, bool)
+                 and n in ("x", "y", "w", "h", "from_x", "from_y", "to_x", "to_y") else v) for n, v in args.items()}
+        mover = None
+        if name in ("move_window", "resize_window"):
+            if not frame or not frame["normal"]:
+                return None, None                            # a maximised window is not pushed about
+            il, it, ir, ib = frame["inset"]
+            if name == "move_window":
+                a["x"], a["y"] = a["x"] - il / k, a["y"] - it / k
+            else:
+                a["w"], a["h"] = a["w"] - (ir - il) / k, a["h"] - (ib - it) / k
+            resize = name == "resize_window"
+
+            def mover(r):
+                dc.place_window(handle, (round(r[0] * k) + il, round(r[1] * k) + it,
+                                         round(r[2] * k) + ir, round(r[3] * k) + ib), resize)
+        return physical.plan(name, a, rect, screen, body), mover
+
+    def start_act(self, act, mover=None, on_ready=None, on_done=None):
+        """Goes to where the act begins and does it."""
+        self.stop_act()
+        ready = on_ready or (lambda did: None)
+        fx, fy = act.start
+
+        def begin():
+            if self._act is None or self._act["act"] is not act:
+                return                                       # something else was started on the way
+            self._act["t0"] = time.monotonic()
+            self._set_render_fps(60)
+            self._act_timer.start(SMOOTH_TICK_MS)
+        self._act = {"act": act, "mover": mover, "ready": ready, "done": on_done, "t0": None, "rect": None,
+                     "touch": None, "sent": 0.0}
+        if math.hypot(self.x() + self.width() / 2 - fx, self.y() + self.height() - fy) < 6:
+            begin()
+        else:
+            self.walk_to(int(fx), int(fy), on_arrive=begin, speed=9, for_act=True)
+
+    def stop_act(self):
+        """Lets go of whatever she holds. A waiting action is told to go ahead on its own."""
+        a, self._act = self._act, None
+        self._act_timer.stop()
+        if a is None:
+            return
+        self._send_touch(None)
+        self._set_render_fps(None)
+        ready, a["ready"] = a["ready"], None
+        if ready:
+            ready(a["t0"] is not None)
+
+    def _send_touch(self, spec):
+        self.view.page().runJavaScript(f"if (window.setTouch) setTouch({_json.dumps(spec)});")
+
+    def _act_tick(self):
+        a = self._act
+        if a is None or a["t0"] is None:
+            self._act_timer.stop()
+            return
+        act, now = a["act"], time.monotonic()
+        t = now - a["t0"]
+        m = act.at(t)
+        if m.rect is not None and m.rect != a["rect"]:       # the window and she move in the same tick
+            if a["mover"] is not None and a["rect"] is not None:
+                a["mover"](m.rect)
+            a["rect"] = m.rect
+        self._move_together(round(m.feet[0] - self.width() / 2), round(m.feet[1] - self.height()))
+        if m.touch != a["touch"] and (m.touch is None or a["touch"] is None or now - a["sent"] >= 0.045):
+            a["touch"], a["sent"] = m.touch, now              # the page eases between these
+            self._send_touch(dict(m.touch, heightPx=self.height()) if m.touch else None)
+        hold = getattr(act, "hold", None)
+        if a["ready"] and (t >= hold if hold is not None else m.phase == "let go"):
+            ready, a["ready"] = a["ready"], None
+            ready(True)
+        if m.done:
+            done, after = a["done"], act.after
+            self.stop_act()
+            self._sync_stage(force=True)
+            self.update_footing()
+            if after:
+                QTimer.singleShot(250, lambda: self.play(after, loop=False))
+            if done:
+                done()
+
+    def play_with_window(self, handle, how, on_done=None):
+        """Something physical done to a window for its own sake: lean on it, knock, hang from it, wipe it...
+        True when there is room to do it."""
+        from core import physical
+        import desktop_control as dc
+        frame = dc.window_frame(handle)
+        if not frame or not frame["normal"]:
+            return False
+        k, inset = _dpr(), frame["inset"]
+        act = physical.play(how, tuple(v / k for v in frame["rect"]), _screen_rect(),
+                            physical.Body(self.width(), self.height()))
+        if act is None:
+            return False
+        self.start_act(act, lambda r: dc.place_window(handle, tuple(round(v * k) + i for v, i in zip(r, inset))),
+                       on_done=on_done)
+        return True
 
     # ---------------- her body in the world: footing, sitting, being carried ----------------
     def set_body(self, **state):

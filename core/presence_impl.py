@@ -208,7 +208,17 @@ def bind_presence(avatar, run_on_gui_sync, fire_on_gui):
         x, y = avatar.home_position
         return walk_to_screen(x, y)
 
+    def play_with_window(window_handle, how):
+        done = threading.Event()
+        started = run_on_gui_sync(lambda: avatar.play_with_window(window_handle, str(how), on_done=lambda: done.set()))
+        if not started:
+            return {"ok": False, "error": "there is no room to do that: the window is minimised, maximised, or has no free "
+                                          "edge to reach (hang and hold_up need space below it)"}
+        done.wait(timeout=20)
+        return {"ok": True, "did": how}
+
     registry.bind("play_animation", play_animation)
+    registry.bind("play_with_window", play_with_window)
     registry.bind("stop_animation", stop_animation)
     registry.bind("walk_to_screen", walk_to_screen)
     registry.bind("go_home", go_home)

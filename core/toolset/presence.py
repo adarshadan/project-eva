@@ -53,6 +53,12 @@ register("sit_down", "Sit down: where you are (on the taskbar, or the window edg
 register("stand_up", "Stand up (and come down to the taskbar if you were sitting on a window).",
          {"come_down": BOOL("Also come down to the taskbar. Default false.")},
          surface=S.SELF, effect=E.OBSERVE, embodied=False)
+register("play_with_window", "Do something physical to a window with your own body, for its own sake or to show off: "
+         "lean on it, knock on it, peek round its edge, hang from its bottom edge, wipe it clean, nudge it (it springs "
+         "back), hold it up. To really move, resize, minimise or close a window use those tools: your body does the "
+         "work by itself.",
+         {"window_handle": INT(), "how": STR(enum=["lean", "knock", "peek", "hang", "wipe", "nudge", "hold_up"])},
+         ["window_handle", "how"], surface=S.SELF, effect=E.OBSERVE, embodied=False)
 register("go_home", "Walk back to your home spot (where you started, or where the person last put you).",
          surface=S.SELF, effect=E.OBSERVE, embodied=False)
 

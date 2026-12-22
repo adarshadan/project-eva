@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESTART_EXIT_CODE = 75        # run.bat: "start me again"
 
 CORE_MODULES = ("core.registry", "core.effects", "core.toolset", "core.agent", "core.runtime", "core.workers",
-                "core.speaker", "core.floor", "core.live_reply", "core.feeling", "stt_nvidia", "tts_nvidia", "core.llm", "core.prompt", "core.presence_impl", "core.gui",
+                "core.speaker", "core.floor", "core.physical", "core.live_reply", "core.feeling", "stt_nvidia", "tts_nvidia", "core.llm", "core.prompt", "core.presence_impl", "core.gui",
                 "core.skills", "core.learning", "core.connections", "core.web_reach", "core.checkpoints", "core.activity",
                 "core.elevation", "core.longform", "crash_probe", "media", "render_setup", "chat_ui", "chat_store",
                 "capabilities", "permissions", "finance_guard", "system_guard", "providers", "command_policy", "audit", "memory",
@@ -29,7 +29,7 @@ CORE_MODULES = ("core.registry", "core.effects", "core.toolset", "core.agent", "
 
 BOUND_AT_STARTUP = {
     "delegate", "helpers_status", "cancel_helper", "play_animation", "stop_animation",
-    "walk_to_screen", "go_home", "sit_on_window", "sit_down", "stand_up", "run_recording",
+    "walk_to_screen", "go_home", "sit_on_window", "play_with_window", "sit_down", "stand_up", "run_recording",
     "remember", "recall", "forget", "forget_all", "save_skill", "open_settings",
     "restart_as_administrator", "operate_computer", "wait_for_person", "use_tools",
 }

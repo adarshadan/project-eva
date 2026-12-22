@@ -26,6 +26,17 @@ class AvatarRenderer(Renderer):
         self._fire(lambda: self.avatar.perform_gesture_at(x, y, gesture=gesture, on_ready=lambda: done.set()))
         return done.wait(timeout)
 
+    def physical(self, name, args, handle=None, point=None, timeout=20.0) -> bool:
+        """Does it with her body (AvatarWidget.perform_physical); returns when the real action should happen."""
+        answer, ready = {"did": False}, threading.Event()
+
+        def on_ready(did):
+            answer["did"] = bool(did)
+            ready.set()
+        self._fire(lambda: self.avatar.perform_physical(name, dict(args or {}), handle, point,
+                                                        on_ready=lambda did: on_ready(did)))
+        return answer["did"] if ready.wait(timeout) else False
+
     def gaze(self, x, y, ttl_ms=2500):
         self._fire(lambda: self.avatar.look_toward(x, y, ttl_ms))
 

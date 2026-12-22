@@ -69,7 +69,7 @@ GROUPS = {
               ("start_game", "end_game", "game_rules", "game_note", "save_game_rules")),
     "body": ("your avatar's body: animations, sitting, walking, going home, what you are doing",
              ("play_animation", "stop_animation", "sit_down", "stand_up", "walk_to_screen", "go_home",
-              "sit_on_window", "activity_status", "adjust_activity")),
+              "sit_on_window", "play_with_window", "activity_status", "adjust_activity")),
     "helpers": ("helpers that work in the background for you",
                 ("delegate", "agent_message", "helpers_status", "cancel_helper")),
     "coding": ("programming jobs handed to a coding helper (OpenCode): write scripts and small programs, build "

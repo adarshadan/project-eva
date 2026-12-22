@@ -1,5 +1,6 @@
 """When nobody needs her: idle life (life.py), predictive help (predictive.py), proactive
 suggestions and commentary. All GUI-thread timers."""
+import random
 import time
 
 import config
@@ -428,6 +429,40 @@ def install(ctx):
                 log.info(f"She hops down from the window she sat on ({why})")
         except Exception:
             log.exception("perch check failed")
+
+    # Now and then, while nobody needs her, she does something physical with a window that is not in use: leans on it,
+    # knocks, peeks round it, wipes it. Never the active one, never near the cursor, never in focus mode; nothing of
+    # the person's moves (core/physical.play; "nudge" only when asked).
+    play_state = {"next": time.time() + random.uniform(120, 300)}
+
+    def window_play_tick():
+        w = latest["world"] or {}
+        if not (config.EVA_WINDOW_PLAY and config.EVA_DRIVES and getattr(config, "PHYSICAL_BODY", True)) \
+                or time.time() < play_state["next"]:
+            return
+        if w.get("focus") or w.get("full") or LifeProbes().busy() or eva_life.napping or avatar.is_sitting() \
+                or avatar.placed_recently() or avatar._walk_target is not None or avatar._act is not None:
+            return
+        play_state["next"] = time.time() + random.uniform(150, 420)
+        p = _QCursor.pos()
+        free = [x for x in (w.get("windows") or []) if not x.get("active") and x.get("id") and x.get("rect")
+                and not (x["rect"][0] - 150 <= p.x() <= x["rect"][2] + 150
+                         and x["rect"][1] - 150 <= p.y() <= x["rect"][3] + 150)]
+        random.shuffle(free)
+        for x in free[:3]:
+            for how in random.sample(["lean", "knock", "peek", "wipe", "hang"], 5):
+                try:
+                    if avatar.play_with_window(int(x["id"]), how):
+                        log.info(f"She plays with a window: {how}")
+                        return
+                except Exception:
+                    log.exception("window play failed")
+                    return
+
+    play_timer = QTimer()
+    play_timer.timeout.connect(window_play_tick)
+    play_timer.start(5000)
+    app._eva_play_timer = play_timer
 
     def drives_got(items):
         for it in items[:4]:

@@ -99,6 +99,10 @@ def reach_variant(gesture: str, target_x: int, body_x: int) -> str:
     return gesture
 
 
+# Actions on a real thing that she does with her hands and her weight (core/physical.py).
+PHYSICAL_TOOLS = {"move_window", "resize_window", "minimize_window", "maximize_window", "restore_window",
+                  "click_coords", "double_click_coords", "drag_and_drop", "scroll"}
+
 VERB_PHRASE = {"reach": "click that", "type": "type that", "write": "write that",
                "read": "read that", "run": "run that", "open": "open that",
                "tidy": "move that", "close": "close that", "arrange": "arrange that", "search": "search",
@@ -120,6 +124,7 @@ class Renderer:
     no-op here, so a renderer only implements what it can actually do."""
 
     def reach(self, x, y, gesture, timeout=15.0) -> bool: return False
+    def physical(self, name, args, handle=None, point=None, timeout=20.0) -> bool: return False
     def gaze(self, x, y, ttl_ms=2500): pass
     def highlight(self, rect, ttl_ms=1500): pass
     def status(self, text, animated=True): pass
@@ -350,7 +355,30 @@ class Performer:
             if tool_activity:
                 self._safe(self.r.set_activity, self._base_activity)
 
+    def _physical(self, spec, args):
+        """The action done with her body (core/physical.py): she takes hold of the real thing and moves it. Returns
+        True when she did; else the older walk-and-gesture is used. The action itself still runs afterwards, once,
+        and is what gets verified."""
+        if spec.name not in PHYSICAL_TOOLS and not (spec.locus == "element" and spec.approach == "walk"
+                                                    or spec.locus in CAPTION_BUTTONS):
+            return False
+        try:
+            import config
+            if not getattr(config, "PHYSICAL_BODY", True):
+                return False
+        except Exception:
+            pass
+        point = None
+        if spec.name not in PHYSICAL_TOOLS:              # one control: a fingertip on it
+            locus = self._safe(resolve_locus, spec, args, self.probes)
+            if locus is None:
+                return False
+            point = (locus.x, locus.y)
+        return bool(self._safe(self.r.physical, spec.name, args, args.get("window_handle"), point, default=False))
+
     def _anticipate(self, spec, args, effect):
+        if self._physical(spec, args):
+            return
         if spec.approach == "none":
             return
         locus = self._safe(resolve_locus, spec, args, self.probes)

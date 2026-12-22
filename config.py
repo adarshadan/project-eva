@@ -487,6 +487,7 @@ WEB_READER = "jina"
 # Speaking over Eva (two words or more that are not her own) stops her speech
 # and is taken as your next request. False = only "stop" interrupts her.
 BARGE_IN = True
+PHYSICAL_BODY = True        # she pushes, pulls, lifts and presses real things with her hands (core/physical.py)
 BARGE_IN_LIVE = True        # she stops the moment somebody talks over her, not after the phrase (core/floor.py)
 SPEAK_WHILE_THINKING = True # she says a reply's opening while the rest is still being written (core/live_reply.py)
 

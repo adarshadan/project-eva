@@ -3188,6 +3188,279 @@ function writePose(frame, now) {
   }
 }
 
+// ---- TOUCH: her hands on real things (2026-12-22) ------------------------------------------------------------
+// Everything physical she does is one thing: hands on a point of the screen, a force acting there, and a body that
+// has to produce that force. Python (core/physical.py) says WHERE the hands are and WHICH WAY the force goes; the
+// rest is worked out here, every frame:
+//   hands    two-bone IK puts each palm (or fingertip) exactly on its point, whatever the body is doing
+//   balance  the whole body tilts about the feet into the force: into a push, away from a pull
+//   feet     one foot braces ahead, the other drives; they step at the speed the thing really moves, stay flat,
+//            and the lower one is kept on the ground
+//   root     she stands where her arms reach comfortably, inside the drawn area
+//   effort   0..1: how low she gets, how far she leans, a tremble near her limit, the strain on her face
+// So push, pull, haul, lift, press, slide, hang, lean, knock, wipe ... are parameters, not clips.
+//   setTouch({ l:[x,y]|null, r:[x,y]|null,   points in body heights: x right of her centre, y up from her feet
+//              to:{l,r}, ms                  the hands travel there over ms (a drawer sliding, a page being hauled)
+//              force:[fx,fy], effort,        direction the force acts (screen right, up)
+//              grip:'palm'|'finger'|'grab', stance:'drive'|'brace'|'stand'|'under'|'over'|'hang'|'fly',
+//              face:-1..1, speed (px/s), heightPx,  repeat:{dx,dy,hz}  (knock, wipe, hand over hand: alternate) })
+//   setTouch(null) lets go.
+window.EVA_TOUCH = true;
+const touch = { on: false, w: 0, spec: null, t0: 0, tilt: 0, squat: 0, effort: 0, x: 0, y: 0, phase: 0, face: 0,
+                hand: { l: null, r: null }, strain: false, err: 0 };
+window.setTouch = function (spec) {
+  if (!window.EVA_TOUCH || !spec || typeof spec !== 'object') {
+    if (touch.on) facingTarget = 0;
+    touch.on = false;
+    return true;
+  }
+  const pt = (p) => (Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])) ? [+p[0], +p[1]] : null;
+  const num = (v, d, lo, hi) => { v = +v; return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  const to = spec.to || {}, f = Array.isArray(spec.force) ? spec.force : [0, 0], rp = spec.repeat || null;
+  touch.spec = {
+    l: pt(spec.l), r: pt(spec.r), tl: pt(to.l), tr: pt(to.r), ms: num(spec.ms, 0, 0, 20000),
+    fx: num(f[0], 0, -1, 1), fy: num(f[1], 0, -1, 1), effort: num(spec.effort, 0.3, 0, 1),
+    grip: ['palm', 'finger', 'grab'].includes(spec.grip) ? spec.grip : 'palm',
+    stance: ['drive', 'brace', 'stand', 'under', 'over', 'hang', 'fly'].includes(spec.stance) ? spec.stance : 'stand',
+    face: num(spec.face, 0, -1, 1), speed: num(spec.speed, 0, -4000, 4000), heightPx: num(spec.heightPx, 218, 40, 4000),
+    rp: rp ? { dx: num(rp.dx, 0, -0.5, 0.5), dy: num(rp.dy, 0, -0.5, 0.5), hz: num(rp.hz, 1, 0.1, 8), both: !!rp.both } : null,
+  };
+  touch.t0 = performance.now() / 1000;
+  touch.on = !!(touch.spec.l || touch.spec.r);
+  if (!touch.on) facingTarget = 0;
+  procGesture = null;
+  return touch.on;
+};
+// Per stance, in body heights: how far the feet are from the hips along the way she faces (front, back), how low the
+// hips go at full effort, how far the body tilts with the force. Legs in the air (hang, fly) are thigh / knee angles.
+const TOUCH_STANCE = {
+  drive: { feet: [0.10, -0.24], low: 0.085, tilt: 0.42 },
+  brace: { feet: [0.26, 0.06],  low: 0.120, tilt: 0.40 },
+  stand: { feet: [0.03, -0.03], low: 0.010, tilt: 0.08 },
+  under: { feet: [0.10, -0.12], low: 0.070, tilt: 0.05 },
+  over:  { feet: [0.13, -0.14], low: 0.150, tilt: 0.12 },
+  hang:  { air: [[0.30, -0.85], [0.05, -1.10]], low: 0, tilt: 0 },
+  fly:   { air: [[0.25, -1.25], [-0.05, -0.95]], low: 0, tilt: 0.75 },
+};
+const TOUCH_STRIDE = 0.34;       // body heights covered by one planted foot
+let _tv = null;                 // scratch vectors, made on first use (three.js is not there in the maths checks)
+function touchVectors() {
+  if (_tv) return _tv;
+  const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  _tv = { s: V(), t: V(), d: V(), e: V(), pole: V(), ax: V(), ld: V(), a: V(), b: V(), c: V(), q: Q(), q2: Q(), pq: Q(),
+          m: new THREE.Matrix4(), m2: new THREE.Matrix4(), f1: V(), f2: V() };
+  return _tv;
+}
+// Points `node` (whose child sits along `axis`, local) at the world direction `dir`, blended by w.
+function aimBone(node, axis, dir, w) {
+  const v = touchVectors();
+  node.parent.getWorldQuaternion(v.pq).invert();
+  v.ld.copy(dir).applyQuaternion(v.pq).normalize();
+  v.q.setFromUnitVectors(axis, v.ld);
+  node.quaternion.slerp(v.q, w);
+  node.updateWorldMatrix(false, true);
+}
+function handOrient(hand, axis, side, fingers, palm, w) {
+  // hand's rest: fingers along `axis`, palm down (T-pose) -> fingers along `fingers`, palm toward `palm`
+  const v = touchVectors(), basis = (m, x, y) => {
+    v.a.copy(x).normalize(); v.b.copy(y).addScaledVector(v.a, -v.a.dot(y)).normalize(); v.c.crossVectors(v.a, v.b);
+    return m.makeBasis(v.a, v.b, v.c); };
+  v.e.set(0, -1, 0);
+  basis(v.m, axis, v.e);
+  hand.parent.getWorldQuaternion(v.pq).invert();
+  v.f1.copy(fingers).applyQuaternion(v.pq); v.f2.copy(palm).applyQuaternion(v.pq);
+  basis(v.m2, v.f1, v.f2);
+  v.q.setFromRotationMatrix(v.m2.multiply(v.m.transpose()));
+  hand.quaternion.slerp(v.q, w);
+  hand.updateWorldMatrix(false, true);
+}
+const FINGERS = ['Index', 'Middle', 'Ring', 'Little'];
+function curlFingers(side, grip, w) {
+  const sgn = side === 'left' ? 1 : -1;             // fingers bend about z (palm down in the T-pose)
+  for (const f of FINGERS) {
+    const c = grip === 'grab' ? 1.05 : grip === 'finger' ? (f === 'Index' ? 0.05 : 1.25) : 0.10;
+    for (const part of ['Proximal', 'Intermediate', 'Distal']) {
+      const b = boneNode(side + f + part);
+      if (b) b.rotation.z += (sgn * c - b.rotation.z) * w;
+    }
+  }
+}
+function touchPoint(spec, side, now) {
+  const from = spec[side], to = spec['t' + side];
+  if (!from) return null;
+  let x = from[0], y = from[1];
+  if (to && spec.ms > 0) { const k = smooth((now - touch.t0) * 1000 / spec.ms); x += (to[0] - x) * k; y += (to[1] - y) * k; }
+  if (spec.rp) {
+    const both = spec.l && spec.r && !spec.rp.both;
+    const p = ((now - touch.t0) * spec.rp.hz + (both && side === 'r' ? 0.5 : 0)) % 1;
+    const k = both ? 0.5 - 0.5 * Math.cos(p * 2 * Math.PI) : Math.sin(p * 2 * Math.PI) * 0.5 + 0.5;
+    x += spec.rp.dx * k; y += spec.rp.dy * k;
+  }
+  return [x, y];
+}
+function touchStep(dt, now) {
+  const T0 = touch, vrm = vrmInstance;
+  if (!vrm || !restHipsPos) return;
+  const sp = T0.spec;
+  T0.w += ((T0.on ? 1 : 0) - T0.w) * Math.min(1, dt * (T0.on ? 7.5 : 5));
+  if (!T0.on && T0.w < 0.004) {
+    if (T0.w !== 0) { T0.w = 0; vrm.scene.rotation.z = 0; vrm.scene.position.x = 0; vrm.scene.position.y = 0; T0.tilt = 0; T0.x = T0.y = 0; T0.hand.l = T0.hand.r = null; }
+    return;
+  }
+  if (!sp) return;
+  const v = touchVectors(), st = TOUCH_STANCE[sp.stance], w = T0.w, H = fitTargetBase.h;
+  const cx = fitTargetBase.cx, floor = fitTargetBase.cy - H / 2;
+  if (T0.on) facingTarget = sp.face * T('TOUCH_TURN', 1.15);
+  const k6 = Math.min(1, dt * 7);
+  T0.effort += ((T0.on ? sp.effort : 0) - T0.effort) * k6;
+  const E = T0.effort, grounded = sp.stance !== 'hang' && sp.stance !== 'fly';
+  // --- balance: into the force (screen right = +); a hanging body swings like a pendulum instead
+  let wantTilt = -sp.fx * st.tilt * (0.35 + 0.75 * E);
+  if (sp.stance === 'hang') wantTilt = 0.13 * Math.sin(now * 2.3) * (1 - 0.4 * E);
+  if (sp.stance === 'fly') wantTilt = -sp.fx * (0.5 + 0.35 * E);
+  T0.tilt += ((T0.on ? wantTilt : 0) - T0.tilt) * k6;
+  const tremble = E > 0.6 ? (E - 0.6) * 0.030 * Math.sin(now * 47) : 0;
+  vrm.scene.rotation.order = 'ZYX';                  // turn first, then tilt in the plane of the screen
+  vrm.scene.rotation.z = T0.tilt * w + tremble * w;
+  const dirF = Math.sign(sp.face) || 1, along = sp.speed * dirF;       // + = she moves the way she faces
+  const hips = boneNode('hips');
+  if (hips) {
+    hips.rotation.x *= (1 - w); hips.rotation.y *= (1 - w); hips.rotation.z *= (1 - w);
+    hips.position.y += (restHipsPos.y - hips.position.y) * w;
+  }
+  if (st.air) {                                      // off the ground: legs trail or dangle
+    ['left', 'right'].forEach((side, i) => {
+      const k = st.air[i], up = boneNode(side + 'UpperLeg'), lo = boneNode(side + 'LowerLeg'), ft = boneNode(side + 'Foot');
+      const dang = 0.16 * Math.sin(now * 2.3 + i * 0.9);
+      if (up) { up.rotation.x += (k[0] + dang - up.rotation.x) * w; up.rotation.z *= (1 - w); }
+      if (lo) lo.rotation.x += (k[1] - 0.5 * dang - lo.rotation.x) * w;
+      if (ft) ft.rotation.x += (-0.45 - ft.rotation.x) * w;
+    });
+  }
+  // spine: rounds into a push, straightens and opens for a pull; head keeps its eyes on the work
+  const spine = boneNode('spine'), chest = boneNode('chest'), head = boneNode('head');
+  const pushing = sp.fx * dirF, bend = (sp.stance === 'over' ? 0.62 : sp.stance === 'under' ? 0.05 : 0.16 * pushing) * (0.4 + 0.8 * E);
+  if (spine) { spine.rotation.x += (-bend - spine.rotation.x) * w; spine.rotation.y *= (1 - 0.8 * w); }
+  if (chest) chest.rotation.x += (-0.5 * bend - chest.rotation.x) * w;
+  const up2 = sp.stance === 'under' || sp.stance === 'hang';
+  if (head) {
+    const lean = -T0.tilt * dirF * Math.abs(sp.face) + 1.5 * bend;            // she looks along the work, not at the floor
+    head.rotation.x += ((up2 ? 0.34 : 0.75 * lean) - head.rotation.x) * w * 0.9;
+    head.rotation.y += (-0.25 * dirF * (sp.face ? 1 : 0) - head.rotation.y) * w * 0.7;     // a little toward the person
+  }
+  // --- where the hands must be
+  const P = { l: touchPoint(sp, 'l', now), r: touchPoint(sp, 'r', now) };
+  const pts = [P.l, P.r].filter(Boolean);
+  const mx = cx + H * pts.reduce((a, p) => a + p[0], 0) / pts.length, my = floor + H * pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  // --- root: stand where the arms reach; keep the lower foot on the ground
+  const sc = vrm.scene;
+  sc.position.x = T0.x * w; sc.position.y = T0.y * w;
+  sc.updateWorldMatrix(true, true);
+  const LU = boneNode('leftUpperArm'), RU = boneNode('rightUpperArm'), LL = boneNode('leftLowerArm'), LH = boneNode('leftHand');
+  if (!LU || !RU || !LL || !LH) return;
+  const L1 = LL.position.length(), L2 = LH.position.length(), hand = 0.075, L = L1 + L2;
+  LU.getWorldPosition(v.a); RU.getWorldPosition(v.b);
+  const sx = (v.a.x + v.b.x) / 2, sy = (v.a.y + v.b.y) / 2;
+  let wantX = T0.x, wantY = T0.y;
+  if (sp.face) {
+    const reach = L * (sp.fx * dirF >= 0 ? 0.80 : 0.94), dy = my - sy;
+    const across = Math.sqrt(Math.max(0.05 * L * L, reach * reach - Math.min(dy * dy, reach * reach * 0.8)));
+    wantX = T0.x + (mx - dirF * across) - sx;
+  } else wantX = T0.x + (mx - sx) * (P.l && P.r ? 1 : 0);
+  wantX = Math.max(-0.30 * H, Math.min(0.30 * H, wantX));
+  const HP = boneNode('hips'), legs = ['left', 'right'].map((side) => ({ side, up: boneNode(side + 'UpperLeg'),
+    lo: boneNode(side + 'LowerLeg'), ft: boneNode(side + 'Foot') }));
+  const canStand = HP && legs.every((g) => g.up && g.lo && g.ft);
+  if (T0.footRest == null) T0.footRest = 0.085 * H / 1.55;
+  if (grounded && canStand) {                          // hips as low as the effort asks, and low enough for the feet to reach
+    const LL1 = legs[0].lo.position.length(), LL2 = legs[0].ft.position.length(), mv = Math.min(1, Math.abs(sp.speed) / 60),
+      far = Math.min(0.22, Math.max(Math.abs(st.feet[0]), Math.abs(st.feet[1])) * (1 - 0.45 * mv) + 0.10 * mv) * H;
+    legs[0].up.getWorldPosition(v.a); legs[1].up.getWorldPosition(v.b);
+    const tall = Math.sqrt(Math.max(0.04, Math.pow((LL1 + LL2) * 0.985, 2) - far * far));
+    const want = floor + T0.footRest + Math.min(tall, (LL1 + LL2) * 0.99 - st.low * (0.35 + 0.8 * E) * H);
+    wantY = T0.y + want - (v.a.y + v.b.y) / 2;
+  } else if (sp.stance === 'hang') {
+    wantY = T0.y + (my - 0.93 * L) - sy;             // hanging: the shoulders are an arm's length below the hands
+  } else wantY = 0;
+  wantY = Math.max(-0.45 * H, Math.min(0.25 * H, wantY));
+  const kr = Math.min(1, dt * 14);
+  T0.x += (wantX - T0.x) * kr; T0.y += (wantY - T0.y) * kr;
+  sc.position.x = T0.x * w; sc.position.y = T0.y * w;
+  sc.updateWorldMatrix(true, true);
+  // --- legs: each foot is planted on the ground and stays there; when she travels, a planted foot moves back exactly
+  // as fast as she goes forward (no sliding), then swings through
+  if (grounded && canStand) {
+    HP.getWorldPosition(v.c);
+    const hx = v.c.x, stride = TOUCH_STRIDE * H, moving = Math.min(1, Math.abs(sp.speed) / 60);
+    T0.phase = (T0.phase + dt * (sp.speed * H / sp.heightPx) / (2 * stride) + 100) % 1;       // signed: backwards when she backs away
+    legs.forEach((g, i) => {
+      const ph = (T0.phase + i * 0.5) % 1, stance = ph < 0.5;
+      const k = stance ? 0.5 - ph * 2 : -0.5 + smooth((ph - 0.5) * 2), lift = stance ? 0 : Math.sin((ph - 0.5) * 2 * Math.PI) * 0.055 * H;
+      const off = dirF * st.feet[i] * H * (1 - 0.45 * moving) + k * stride * moving;
+      g.up.getWorldPosition(v.s);
+      v.t.set(Math.max(cx - 0.36 * H, Math.min(cx + 0.36 * H, hx + off)), floor + T0.footRest + lift * moving, v.s.z);
+      const l1 = g.lo.position.length(), l2 = g.ft.position.length();
+      v.d.subVectors(v.t, v.s);
+      const raw = v.d.length() || 1e-6, d = Math.max(0.2, Math.min((l1 + l2) * 0.998, raw));
+      v.d.multiplyScalar(1 / raw);
+      const A = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+      v.pole.set(Math.sin(facing) || 0.001, 0, Math.cos(facing));                              // knees bend the way she faces
+      v.pole.addScaledVector(v.d, -v.pole.dot(v.d)).normalize();
+      const kneeP = v.d.clone().multiplyScalar(Math.cos(A) * l1).addScaledVector(v.pole, Math.sin(A) * l1).add(v.s);
+      const ankle = v.d.clone().multiplyScalar(d).add(v.s);
+      aimBone(g.up, g.lo.position.clone().normalize(), kneeP.clone().sub(v.s).normalize(), w);
+      aimBone(g.lo, g.ft.position.clone().normalize(), ankle.sub(kneeP).normalize(), w);
+      // the sole stays flat; the heel of the driving foot comes up as it leaves
+      g.ft.parent.getWorldQuaternion(v.pq).invert();
+      v.q.setFromEuler(new THREE.Euler(-(i === 1 && sp.stance === 'drive' ? 0.35 * E : 0) - (lift > 0 ? 0.35 : 0), Math.PI + facing, 0, 'YXZ'));
+      g.ft.quaternion.slerp(v.pq.multiply(v.q), w);
+    });
+    sc.updateWorldMatrix(true, true);
+  }
+  // --- arms
+  const zc = 0.10 + 0.16 * (1 - Math.abs(sp.face));     // facing the person the hands are in front of her
+  T0.err = 0;
+  for (const [side, key, sgn] of [['left', 'l', 1], ['right', 'r', -1]]) {
+    const p = P[key], ua = boneNode(side + 'UpperArm'), la = boneNode(side + 'LowerArm'), ha = boneNode(side + 'Hand');
+    if (!p || !ua || !la || !ha) { T0.hand[key] = null; continue; }
+    const depth = sp.face ? sgn * -dirF * 0.055 : 0;     // side on: one hand nearer the person than the other
+    v.t.set(cx + p[0] * H, floor + p[1] * H, zc * (sp.face ? 0.4 : 1) + depth);
+    const back = sp.grip === 'finger' ? hand * 2.0 : sp.grip === 'grab' ? hand * 0.45 : 0.03;   // the wrist stops short of the point
+    ua.getWorldPosition(v.s);
+    v.d.subVectors(v.t, v.s);
+    const dl0 = v.d.length() || 1e-6;
+    v.d.multiplyScalar(1 / dl0);
+    const goal = Math.max(0.12, Math.min(L * 0.995, dl0 - back));
+    T0.err = Math.max(T0.err, (dl0 - back) - goal);
+    const cosA = Math.max(-1, Math.min(1, (L1 * L1 + goal * goal - L2 * L2) / (2 * L1 * goal))), A = Math.acos(cosA);
+    v.pole.set(sp.face ? -dirF * 0.35 : sgn * (sp.stance === 'under' ? 0.9 : 0.55), up2 && !sp.face ? -0.4 : -1, sp.face ? 0.15 * sgn * -dirF : -0.25);
+    v.pole.addScaledVector(v.d, -v.pole.dot(v.d)).normalize();
+    v.e.copy(v.d).multiplyScalar(Math.cos(A) * L1).addScaledVector(v.pole, Math.sin(A) * L1);
+    v.ax.copy(la.position).normalize();
+    v.f1.copy(v.e).normalize();
+    const elbow = v.e.clone().add(v.s), wrist = v.d.clone().multiplyScalar(goal).add(v.s);
+    aimBone(ua, v.ax.clone(), v.f1.clone(), w);
+    aimBone(la, ha.position.clone().normalize(), wrist.clone().sub(elbow).normalize(), w);
+    // palm: flat against the surface, fingers up (push), over the edge (pull, lift), or a pointing finger
+    const toward = v.t.clone().sub(wrist).normalize();
+    let palm, fingers;
+    if (sp.grip === 'finger') { fingers = toward; palm = new THREE.Vector3(0, -1, 0.2); }
+    else if (sp.stance === 'under') { palm = new THREE.Vector3(0, 1, 0); fingers = new THREE.Vector3(sgn * -0.5, 0.1, -0.7); }
+    else if (sp.stance === 'over') { palm = new THREE.Vector3(0, -1, 0); fingers = new THREE.Vector3(sgn * -0.4, 0, 0.8); }
+    else if (sp.stance === 'hang') { palm = new THREE.Vector3(0, 0, 1); fingers = new THREE.Vector3(0, 1, 0.1); }
+    else if (sp.face) { palm = new THREE.Vector3(dirF, 0, 0); fingers = new THREE.Vector3(0, 1, -0.15); }
+    else { palm = new THREE.Vector3(0, 0, 1); fingers = new THREE.Vector3(0, 1, 0); }
+    handOrient(ha, new THREE.Vector3(Math.sign(ha.position.x) || -sgn, 0, 0), side, fingers, palm, w);
+    curlFingers(side, sp.grip, w);
+    T0.hand[key] = [(ha.getWorldPosition(v.c).x - cx) / H, (v.c.y - floor) / H];       // for the checks: where it really is
+  }
+  // --- face: the strain of something heavy
+  const em = vrm.expressionManager;
+  if (em && !presence.externalExpr) setExpr(em, ['angry', 'Angry'], Math.max(0, E - 0.55) * 0.75 * w);
+  const sweat = T0.on && E > 0.8;
+  if (sweat !== T0.strain) { T0.strain = sweat; sweatTargetOpacity = sweat ? 0.9 : 0; }
+}
+
 // ---- crossfade: capture the pose, then blend every bone from it ---------------
 let xfade = null;            // { q: Map(node -> Quaternion), hips: Vector3, start, dur }
 function allBoneNodes() {
@@ -3441,6 +3714,8 @@ function tick() {
     // Turn toward where she is walking, and back to face the person after.
     facing = faceStep(facing, facingTarget, dt);
     vrmInstance.scene.rotation.y = Math.PI + facing + (window.__labYaw || 0);
+    try { touchStep(dt, performance.now() / 1000); }
+    catch (e) { window.EVA_TOUCH = false; touch.on = false; touch.w = 0; console.warn('touch layer disabled after an error:', e && e.message); }
     vrmInstance.update(dt);
     try { updateHelpers(t, dt); } catch (e) { /* the lights are decoration: never break the frame */ }
   } else if (usingGltf && gltfMixer) {
@@ -3492,7 +3767,7 @@ if (new URLSearchParams(location.search).get('lab')) {
   // Lab-only handles for inspecting the rig (bones, clip lengths). Never set
   // inside Eva, which does not load with ?lab.
   window.__eva = { vrm: () => vrmInstance, clips: () => gltfClips, presence: () => presence,
-                   bone: (n) => vrmInstance && vrmInstance.humanoid.getNormalizedBoneNode(n),
+                   touch: () => touch, bone: (n) => vrmInstance && vrmInstance.humanoid.getNormalizedBoneNode(n),
                    // Hold a procedural gesture at phase p (0..1), to inspect it.
                    hold: (name, p) => { if (!PROC[name]) return false; procGesture = { name, start: 0, dur: PROC[name].dur, freeze: p }; return true; },
                    // Hold a clip at an exact moment (seconds), for inspecting it frame by frame.

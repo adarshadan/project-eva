@@ -380,6 +380,43 @@ def get_window_rect(window_handle: int):
     return None
 
 
+def window_frame(window_handle: int):
+    """{"rect", "inset", "normal"}: the window as it LOOKS (left, top, right, bottom), how far its real rect
+    reaches beyond that on each side (Windows keeps an invisible border), and whether it is an ordinary window that
+    can be moved about (not minimised, not maximised). None when it is gone."""
+    r = get_window_rect(window_handle)
+    if not r:
+        return None
+    outer = (r["left"], r["top"], r["right"], r["bottom"])
+    seen, normal = outer, True
+    try:
+        from ctypes import wintypes
+        h = ctypes.c_void_p(int(window_handle))
+        rc = wintypes.RECT()
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(rc), ctypes.sizeof(rc)) == 0 \
+                and rc.right > rc.left:                             # DWMWA_EXTENDED_FRAME_BOUNDS
+            seen = (rc.left, rc.top, rc.right, rc.bottom)
+        normal = not (ctypes.windll.user32.IsIconic(h) or ctypes.windll.user32.IsZoomed(h))
+    except Exception:
+        pass
+    return {"rect": seen, "inset": tuple(o - s for o, s in zip(outer, seen)), "normal": normal}
+
+
+def place_window(window_handle: int, rect, resize: bool = False) -> bool:
+    """Puts a window at (left, top, right, bottom) and returns at once: one frame of a window being pushed. The
+    request is posted (SWP_ASYNCWINDOWPOS), so a program that is busy cannot freeze Eva. The tool itself still sets
+    and verifies the final place."""
+    if is_own_window(window_handle):
+        return False
+    try:
+        left, top, right, bottom = (int(v) for v in rect)
+        flags = 0x0004 | 0x0010 | 0x4000 | (0 if resize else 0x0001)     # NOZORDER | NOACTIVATE | ASYNC | NOSIZE
+        return bool(ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(int(window_handle)), None, left, top,
+                                                      right - left, bottom - top, flags))
+    except Exception:
+        return False
+
+
 def _verify_window_state(window_handle: int, check, label: str, expected: str):
     """Re-reads a window after a state change and reports what happened.
 

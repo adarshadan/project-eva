@@ -162,7 +162,8 @@ def install(ctx):
     avatar.chat_popup.load_history(history.recent(80))
 
     runtime = Runtime(agent, speaker, show_text=show_text, on_heard=on_heard_activity,
-                      stop_hooks=[browser_agent.request_abort, recorder.request_abort],
+                      stop_hooks=[browser_agent.request_abort, recorder.request_abort,
+                                  lambda: bridge.fire(avatar.stop_act)],
                       clear_hooks=[browser_agent.clear_abort, recorder.clear_abort],
                       on_task_result=on_task_result, on_message=on_message, on_moment=on_moment)
 
