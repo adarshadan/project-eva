@@ -149,3 +149,32 @@ def test_a_busy_server_is_one_plain_line_in_the_console():
             return types.SimpleNamespace(name="DEADLINE_EXCEEDED")
     assert "busy" in plain_error(Rpc("a\nb")) and "\n" not in plain_error(Rpc("a\nb"))
     assert plain_error(ValueError("x\ny")) == "ValueError: x y"
+
+
+def asked(ear, text, t, e, level):
+    import unittest.mock as um
+    ph = ht.Phrase(t, t + 2.0, b"\0\0" * 32000, 16000, text, t + 2.0)
+    with um.patch.object(ht, "listen", lambda pcm, rate, **k: sound(level, e)):
+        return [x for x in ear.hear(ph) + ear.tick(t + 60) if x.addressed]
+
+
+def test_the_morning_of_22_december_word_for_word():
+    """Learnt on the earbuds at 6663; the laptop's microphone hears the same person at about 300, and differently."""
+    rng = np.random.default_rng(1)
+    other_mic = 0.33 * E1 + np.sqrt(1 - 0.33 ** 2) * E2                 # the same voice, changed by the microphone
+    ear = ht.Ear()
+    ear.owner.on_device("Headset (OPPO Enco Buds3 Pro+)")
+    ear.owner.levels, ear.owner.embeds = [6663.0] * 9, [E1] * 9
+    ear.owner.on_device("Microphone Array (Realtek(R) Au)")
+    for i, line in enumerate(("are you able to hear me", "are you able to hear me clearly", "you are can you hear me please respond",
+                              "open notepad")):
+        assert asked(ear, line, 100.0 * (i + 1), other_mic, 253 + 20 * i), line
+
+
+def test_a_call_to_her_counts_whoever_seems_to_say_it_but_not_in_a_conversation():
+    ear = ht.Ear()
+    ear.owner.on_device("m")
+    ear.owner.levels, ear.owner.embeds = [3000.0], [E1]
+    assert asked(ear, "can you hear me", 100.0, E2, 2900)
+    assert not asked(ear, "what a lovely day", 200.0, E2, 2900)
+    assert not asked(ear, "can you hear me", 205.0, E2, 2900), "somebody on the phone or the television"

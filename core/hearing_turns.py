@@ -227,6 +227,8 @@ SPEAKER_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-
                "wespeaker_en_voxceleb_resnet34.onnx")
 SPEAKER_SHA256 = "6928c40c3b5c695352998c261cb6f2250c4e52a991e324c0f63c2e10fe7c31f8"
 SPEAKER_SURE = 0.58           # the same voice's lowest: clearly the owner, however quiet (across the room, another mic)
+SPEAKER_NEW_MIC_MIN = 0.20    # a microphone the owner was never heard on changes the voice print too: only a voice that
+#                               is plainly another one is turned away, until she has learnt the owner here
 SPEAKER_SAME_MIN = 0.43       # from enrolment voices only: midway between other voices' median likeness (0.29)
 #                               and the same voice's lowest (0.58). Hearing someone else as the owner costs
 #                               less than dropping the owner's request, so the line sits low.
@@ -570,6 +572,12 @@ class Turn:
     spk_why: str = ""
 
 
+# Nobody says this to an empty room. 2026-12-22 12:36: "are you able to hear me", "are you able to hear me clearly",
+# "can you hear me please respond" -- each was understood word for word and put aside as a stranger's.
+_CALLING = re.compile(r"\b(?:can|could|do|did|are) you (?:able to |even )?(?:hear(?:ing)?|listen(?:ing)?)\b(?: to)?(?: me)?\b|"
+                      r"\bare you (?:still )?(?:there|awake|alive|working)\b|\bplease (?:respond|answer|reply)\b", re.I)
+
+
 class Ear:
     def __init__(self, *, is_stop=None, unfinished=None, join=None):
         from core import runtime as _rt
@@ -607,7 +615,7 @@ class Ear:
         if not self.owner.known:
             return "owner", "no voice learnt yet"
         if same is not None:
-            if same < SPEAKER_SAME_MIN:
+            if same < (SPEAKER_SAME_MIN if lv else SPEAKER_NEW_MIC_MIN):
                 return "other", f"not the owner's voice ({same:.2f})"
             return "owner", f"the owner's voice ({same:.2f})"
         if s.voiced_seconds < PRINT_MIN_SECONDS:
@@ -631,6 +639,8 @@ class Ear:
             return True, "a stop"
         if says_name(text):
             return True, "says her name"
+        if _CALLING.search(text) and not any(ph.t0 - COMPANY_SECONDS <= t < ph.t0 for t in self.heard_other):
+            return True, "asks whether she hears"
         if speaker != "owner":
             return False, "someone else, not to her"
         end = self.eva.last_end(ph.t1)
