@@ -36,7 +36,7 @@ class ModelBrain:
         if tier == "fast" and self.fast_ref:
             try:
                 with llm.thinking(self.effort.get("fast", "low"), 30):
-                    out = llm._call_model(msgs, system, None, ref=self.fast_ref)
+                    out = llm.ask_one(msgs, system, self.fast_ref)
                 content = str(out.get("content") or "").strip()
                 if content and not out.get("provider_error"):
                     self.last = {"tier": "fast", "ref": self.fast_ref}
@@ -48,7 +48,7 @@ class ModelBrain:
         with llm.thinking(self.effort.get("strong", "low"), 60):
             if self.strong_ref:
                 try:
-                    out = llm._call_model(msgs, system, None, ref=self.strong_ref)
+                    out = llm.ask_one(msgs, system, self.strong_ref)
                     content = str(out.get("content") or "").strip()
                     if content:
                         self.last = {"tier": "strong", "ref": self.strong_ref}

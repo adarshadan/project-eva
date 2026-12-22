@@ -488,6 +488,23 @@ class ChatPanel(QWidget):
         QTimer.singleShot(30, self.scroll_to_last)
         return True
 
+    _aside = False                      # hidden by herself for screen work, to come back with the answer
+
+    def step_aside(self):
+        """She is about to work on the screen: the chat gets out of the way. 2026-12-22, the person: "chat window is
+        stalling EVA's progress! it should be non intrusive". A half-written message keeps it open."""
+        if self.isVisible() and not self.input.text().strip():
+            self._aside = True
+            self.hide()
+
+    def come_back(self):
+        """The work is over: back where it was, without taking the keyboard. Opened or closed since: nothing changes."""
+        if not self._aside:
+            return
+        self._aside = False
+        if not self.isVisible():
+            self.reveal_at(self.pos())
+
     def _place(self, pos: QPoint, beside=None):
         screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
         a = screen.availableGeometry()

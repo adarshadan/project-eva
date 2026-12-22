@@ -154,3 +154,44 @@ def test_int8_is_exact_on_every_processor(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "onnxruntime", types.SimpleNamespace(
         SessionOptions=lambda: types.SimpleNamespace(add_session_config_entry=asked.__setitem__)))
     assert stt_own._open() == "m" and asked == {"session.x64quantprecision": "1"}
+
+
+def test_a_screen_step_does_not_wait_for_a_silent_model(monkeypatch):
+    """2026-12-22 14:19-14:21: 88 seconds for one step."""
+    import time
+    from core import brain
+    asked = []
+
+    def create(model=None, **k):
+        asked.append(model)
+        if model == "a/dead":
+            time.sleep(5)
+        d = types.SimpleNamespace(content='{"action":"done"}', tool_calls=None, reasoning_content=None)
+        return iter([types.SimpleNamespace(choices=[types.SimpleNamespace(delta=d)])])
+    monkeypatch.setitem(llm._CLIENT, "c", types.SimpleNamespace(chat=types.SimpleNamespace(
+        completions=types.SimpleNamespace(create=create))))
+    monkeypatch.setattr(config, "MODEL_FIRST_TOKEN_SECONDS", 0.3)
+    monkeypatch.setattr(llm, "_resting", {})
+    monkeypatch.setattr(llm, "_slow", {})
+    b, t = brain.ModelBrain(fast_ref="a/dead", strong_ref="a/alive"), time.monotonic()
+    assert b.text("p", "fast") == b.text("p", "fast") == '{"action":"done"}'
+    assert asked == ["a/dead", "a/alive", "a/alive"] and time.monotonic() - t < 2
+
+
+def test_a_search_page_that_wants_a_human_is_said_so_or_asked_elsewhere(monkeypatch):
+    import requests
+    from core import registry, web_reach
+    monkeypatch.setattr(requests, "get", raising=False, value=lambda *a, **k: types.SimpleNamespace(
+        text='<form id="challenge-form" action="//duckduckgo.com/anomaly.js">', raise_for_status=lambda: None))
+    monkeypatch.setattr(registry, "get", lambda n: None)
+    assert not web_reach.web_search("weather")["ok"]
+    monkeypatch.setattr(registry, "get", lambda n: types.SimpleNamespace(fn=lambda query: {"ok": True, "text": "24 C"}))
+    assert web_reach.web_search("weather") == {"ok": True, "text": "24 C", "query": "weather", "via": "Exa"}
+
+
+def test_stop_reaches_a_screen_step_that_is_waiting_for_the_model():
+    """2026-12-22 14:22: "Stop" was pressed and the step went on waiting for a silent model."""
+    import inspect
+    from core.agent import Agent
+    src = inspect.getsource(Agent.operate)
+    assert src.index("llm.set_abort(lambda") < src.index("o.run(goal)") < src.index("llm.set_abort(None)")

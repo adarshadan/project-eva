@@ -624,3 +624,15 @@ def test_opening_an_unasked_menu_counts_as_no_progress():
     o = make(pc, model)
     o.run("type 'hello' into the editor")
     assert o._text_misses == 1 and "NOT progress" in model.asked[-1][1]
+
+
+@pytest.mark.parametrize("nxt", [{"action": "type", "text": "crane"}, {"action": "key", "keys": "enter"}])
+def test_a_click_that_only_leads_to_typing_is_not_judged_alone(nxt):
+    """2026-12-22 14:19: the file-name box of Save As already had the cursor, the click changed nothing, and the name
+    and the Save after it were thrown away; the same with a tile on a Wordle board."""
+    marks = [mark(1, "combo box", "File name:", 200, 100), mark(2, "button", "Save", 200, 200)] + FORM[2:]
+    pc = FakePC([screen("Save as", marks)])
+    o = make(pc, FakeModel([{"actions": [{"action": "click", "mark": 1}, nxt]}]
+                           + [{"action": "stuck", "say": "enough"}] * 6))
+    o.run("save it")
+    assert any(t in ("type_text", "send_hotkey", "type_into", "press_key") for t, _ in pc.calls), pc.calls

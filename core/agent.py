@@ -91,6 +91,7 @@ class Agent:
         self.turn = TurnState()
         self.trace = None                 # this turn's step-by-step replay (core/replay.py)
         self.on_replay_kept = None        # fn(folder) when a failed task's replay was kept
+        self.on_screen_work = None        # fn() -- she is about to act on the screen (the chat window steps aside)
         self.on_task_card = None          # fn(card_dict, final) -- the chat window's task card (core/task_card)
         self.live = None                  # this turn's early speech (core/live_reply.py), set by the runtime
         self.heard_only = None            # what the person heard of a line they talked over (core/runtime.py)
@@ -178,7 +179,12 @@ class Agent:
                         to_screen=op.to_screen_vision, max_steps=max_steps,
                         plan=plan if getattr(config, "OPERATOR_PLANNER", True) else None,
                         capture=op.capture_screen, **self._operator_text_first())
-        result = o.run(goal)
+        # "Stop" reaches a model call that is being waited for, not only the pause between two steps (2026-12-22 14:22)
+        llm.set_abort(lambda: "stop requested" if o.should_stop() else None)
+        try:
+            result = o.run(goal)
+        finally:
+            llm.set_abort(None)
         try:                                     # live test 2026-10-28: the board readied, then played by hand
             import game_play
             if game_play.prompt_block() and isinstance(result, dict) and result.get("ok"):
@@ -287,6 +293,12 @@ class Agent:
             self._on_state("error", "")
             return {"ok": False, "error": f"There is no tool called {name!r}."}
         args = dict(args) if isinstance(args, dict) else {}
+        if self.on_screen_work and (name == "operate_computer"
+                                    or getattr(getattr(tool, "surface", None), "value", "") in _SCREEN_SURFACES):
+            try:
+                self.on_screen_work()
+            except Exception:
+                log.exception("Could not clear the screen for the work")
         tb = getattr(self, "toolbox", None)
         was_closed = tb is not None and name != "use_tools" and toolbox.group_of(name) not in (None, *tb.opened())
         if was_closed:

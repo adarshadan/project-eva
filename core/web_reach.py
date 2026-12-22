@@ -166,6 +166,19 @@ def read_web_page(url: str):
             "hint": "open it with browser_open and read it with browser_extract instead"}
 
 
+def _search_elsewhere(q):
+    """DuckDuckGo answers some connections with a "prove you are human" page, which was reported as "0 results" and
+    searched again five times (2026-12-22 14:15). A connected search service answers instead; nothing is got around."""
+    from core import registry
+    tool = registry.get("exa__web_search_exa")
+    if tool is not None:
+        r = tool.fn(query=q)
+        if r.get("ok"):
+            return {**r, "query": q, "via": "Exa"}
+    return {"ok": False, "query": q, "error": "the search page asks to prove a human is there, so it gives no results; "
+            "searching again will not help. Read a page you know with read_web_page, or open a search in the browser."}
+
+
 def web_search(query: str, limit: int = 5):
     """Search the public web using DuckDuckGo HTML and return top search results (title, url, snippet)."""
     import urllib.parse
@@ -178,6 +191,8 @@ def web_search(query: str, limit: int = 5):
     try:
         r = requests.get(url, headers={"User-Agent": UA}, timeout=15)
         r.raise_for_status()
+        if "result__a" not in r.text and re.search(r"anomaly|challenge", r.text):
+            return _search_elsewhere(q)
         titles = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
         snippets = re.findall(r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>', r.text, re.S)
         results = []

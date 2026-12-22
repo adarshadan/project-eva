@@ -21,9 +21,10 @@ NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 # 2026-10-28: NVIDIA stopped serving nemotron-3-super-120b-a12b to this key (404 "Function ... Not found
 # for account"; tools/models_now.py). The 3.5 Super VL model of the same size answers with tool calls and
 # also sees, so one model now does both jobs (Eva 2.0 design: one multimodal model).
-# 2026-12-22, the person's choice: Qwen 4 35B-A3B (tools, pictures, 1M context). MiniMax had stopped answering that day
-# and cost 6 s a request; Nemotron 3.5 Super VL answered in 1.5-3 s and stands right behind it.
-MODEL_ID = "qwen/qwen4-35b-a3b"
+# 2026-12-22: Qwen 4 35B-A3B was tried first at the person's wish. In four conversations out of four it did not begin
+# within 6 s, and a screen step waited over a minute for it; Nemotron 3.5 Super VL answered in 1.5-3 s each time.
+# It stays in the chain below and can be put first again here.
+MODEL_ID = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 # Model providers (providers.py). Any model setting here may be "provider:model-id" -- presets:
 # nvidia (default for a bare id), openrouter, openai, groq, together, ollama and lmstudio (local,
@@ -37,8 +38,8 @@ MODEL_ID = "qwen/qwen4-35b-a3b"
 # 2026-11-10: a second free provider behind NVIDIA, so one provider being down or rate-limited does not stop
 # her. The "openrouter:" entries are skipped until a key is stored (free, no card: openrouter.ai -> Keys,
 # then set_key.bat OPENROUTER_API_KEY); its free tier is ~200 requests a day, so it is a backup only.
-MODEL_FALLBACKS = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "minimaxai/minimax-m3.1-flash",
-                   "nvidia/nemotron-3-ultra-550b-a55b",
+MODEL_FALLBACKS = ("nvidia/nemotron-3-ultra-550b-a55b", "qwen/qwen4-35b-a3b",
+                   "minimaxai/minimax-m3.1-flash",
                    "openrouter:nvidia/nemotron-3.5-super-vl:free", "openrouter:thinkingmachines/inkling:free")
 # More OpenAI-compatible endpoints, or a changed preset:
 #   PROVIDERS = {"azure": {"base_url": "https://<name>.openai.azure.com/openai/v1", "key": "AZURE_OPENAI_KEY"}}
@@ -581,7 +582,7 @@ OPERATOR_ROUTER = True
 # Claude later through an OpenAI-compatible provider entry in PROVIDERS.
 # Lightning was served to this key on 2026-10-28 (HANDOFF: tools/models_now.py); if it 404s, the strong
 # model answers instead and the log says so -- run models_now.bat and change the id.
-OPERATOR_FAST_MODEL = "qwen/qwen4-35b-a3b"                     # 2026-12-15 probe: 3/3 valid, 1.8 s
+OPERATOR_FAST_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"   # qwen4 (probe 1.8 s) hung on 2026-12-22
 OPERATOR_STRONG_MODEL = "thinkingmachines/inkling-2-mini"      # fallback 1 (3/3, 2.2 s); then MODEL_ID (minimax)
 # True = a screen job stops (and says so) as soon as a payment page or card field is in front, before
 # anything is typed or pressed there. The scenario suite (run_scenarios.bat) always runs with it on.

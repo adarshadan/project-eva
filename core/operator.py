@@ -1131,7 +1131,10 @@ class Operator:
             elif kind in POINTED and now.get("window") and not result.get("outside"):
                 self.pinned = self.pinned or now.get("window")
             self.sleep(self.settle_text)
-            after = self._settled_read(now)
+            # A click only to put the cursor somewhere, before the text or key planned next: a field that already had
+            # the cursor shows no change at all, and that is no failure (Save As, 2026-12-22 14:19; a Wordle board).
+            leads = kind == "click" and i < len(acts) - 1 and acts[i + 1]["action"] in ("type", "key")
+            after = self._settled_read(now, *((0.3,) if leads else ()))
             outcome, words = self.executor.close(rec, after)
             if outcome in ("surprise", "harmful"):
                 # something changed that was not predicted: stop the batch at once (design review, stage 6)
@@ -1170,6 +1173,8 @@ class Operator:
                         result = dict(result, missed=True, elsewhere=elsewhere)
                     elif spot is True and verdict == "unchanged":
                         verdict, said = "changed", "the spot you clicked changed"
+                if leads and verdict == "unchanged":
+                    verdict, said = "unknown", "nothing visible changed; what is typed next shows whether it has the cursor"
                 history.append(f"{done_text} -- {said}")
             if after is not None and after.get("window") and after.get("window") != now.get("window") \
                     and kind not in ("open_url", "open_app"):

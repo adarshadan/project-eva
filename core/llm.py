@@ -307,6 +307,23 @@ class _Pump:
             yield got
 
 
+def ask_one(messages, system_prompt, ref):
+    """One answer from one model with the usual patience for its first word; SlowStart when it has none, at once while
+    the model is resting after that. 2026-12-22 14:19: a screen step waited over a minute on a silent model."""
+    if _resting.get(ref, 0) > time.monotonic():
+        raise SlowStart("resting after not answering")
+    _WAIT.first = float(getattr(config, "MODEL_FIRST_TOKEN_SECONDS", 8) or 0) or None
+    try:
+        out = _call_model(messages, system_prompt, None, ref=ref)
+        _slow.pop(ref, None)
+        return out
+    except SlowStart:
+        _resting[ref] = time.monotonic() + _slow.setdefault(ref, Rest()).failed(SLOW_REST_SECONDS)
+        raise
+    finally:
+        _WAIT.first = None
+
+
 _LIVE = threading.local()                   # .to: a core.live_reply.LiveReply reading the answer as it is written
 
 

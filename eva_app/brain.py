@@ -134,6 +134,8 @@ def install(ctx):
         text = chat_store.clean_person_text(text) if role == "me" else text
         if history.add(role, text):
             bridge.fire(lambda: avatar.chat_popup.add_message(role, text))
+            if role != "me":
+                bridge.fire(avatar.chat_popup.come_back)      # with her answer, if she put it away to work
             # 2026-12-16: a voice conversation reached the chat window only while it was open, so talking to
             # her left nothing to read. A spoken turn now shows the window beside her, keyboard untouched.
             if role == "me" and mode == "voice" and getattr(config, "CHAT_SHOW_ON_VOICE", True):
@@ -186,6 +188,7 @@ def install(ctx):
                 ctx.feeling.finished(card)          # done: delight, bigger for a bigger job; failed: oops
         bridge.fire(lambda: avatar.chat_popup.put_card(card))
     agent.on_task_card = on_task_card
+    agent.on_screen_work = lambda: bridge.fire(avatar.chat_popup.step_aside)
     if getattr(ctx, "feeling", None) is not None:
         agent.on_feeling = ctx.feeling.felt         # "[proud] ..." at the start of her reply
 
