@@ -483,7 +483,7 @@ def _with_deadline(fn, seconds):
     except concurrent.futures.TimeoutError:
         log.warning(f"Speech recognition took over {seconds:.0f} s -- using Google for this phrase")
         try:
-            stt_nvidia._state["resting_until"] = time.monotonic() + 60
+            stt_nvidia._state["resting_until"] = time.monotonic() + stt_nvidia._rest.failed(60)
         except Exception:
             pass
         return None

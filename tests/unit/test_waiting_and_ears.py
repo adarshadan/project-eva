@@ -178,3 +178,11 @@ def test_a_call_to_her_counts_whoever_seems_to_say_it_but_not_in_a_conversation(
     assert asked(ear, "can you hear me", 100.0, E2, 2900)
     assert not asked(ear, "what a lovely day", 200.0, E2, 2900)
     assert not asked(ear, "can you hear me", 205.0, E2, 2900), "somebody on the phone or the television"
+
+
+def test_a_service_that_stays_down_is_asked_less_and_less_often():
+    from logger import Rest
+    r = Rest()
+    assert [r.failed(60) for _ in range(5)] == [60, 180, 540, 900, 900]
+    r.worked()
+    assert r.failed(60) == 60
