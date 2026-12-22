@@ -304,6 +304,12 @@ def send_window_to_back(window_handle: int):
     return {"ok": True, "verified": False, "note": "sent to the back"}
 
 
+def window_exists(hwnd) -> bool:
+    """Whether that window is still there and shown (a pop-up is often hidden instead of closed)."""
+    u = ctypes.windll.user32
+    return bool(u.IsWindow(ctypes.c_void_p(int(hwnd))) and u.IsWindowVisible(ctypes.c_void_p(int(hwnd))))
+
+
 def get_foreground_app():
     """The window in front. Read straight from Win32: pygetwindow's
     getActiveWindow() raises "1400 - Invalid window handle" when that window
@@ -1290,13 +1296,62 @@ def drag_and_drop(from_x: int, from_y: int, to_x: int, to_y: int,
     pyautogui.mouseUp()
     return {"ok": True, "delivered": True, "verified": False}
 
-def scroll(amount: int, x: int = None, y: int = None):
-    """Scroll the mouse wheel. Positive scrolls up, negative scrolls down.
-    Optional x/y scrolls at that position (first moves the cursor there)."""
+SCROLL_MAX, SCROLL_WAIT = 50, 0.35
+
+
+def scroll(amount: int = -5, x: int = None, y: int = None, window_handle: int = None, to: str = ""):
+    """The mouse wheel, in notches: positive up, negative down. to="bottom" / "top": all the way.
+    Says whether anything moved: "delivered" was reported for a page that stood still (2026-12-22)."""
+    import perception
+    to = str(to or "").strip().lower()
+    to = {"end": "bottom", "start": "top", "down": "bottom", "up": "top"}.get(to, to)
+    amount = float(amount or -5)
+    if abs(amount) > 2 * SCROLL_MAX:                  # given in wheel units, not notches
+        amount = amount / 120.0
+    n = max(1, min(SCROLL_MAX, int(round(abs(amount))))) * (1 if amount > 0 else -1)
+    if to in ("bottom", "top"):
+        n = 15 if to == "top" else -15
+    if x is None or y is None:                        # the wheel goes to the window under the pointer
+        h = window_handle or _foreground_handle()[0]
+        r = perception.window_client_rect(h) if h else None
+        if r:
+            x, y = (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
     if x is not None and y is not None:
-        pyautogui.moveTo(x, y, duration=0.2)
-    pyautogui.scroll(amount)
-    return {"ok": True, "delivered": True, "verified": False}
+        x, y = _safe_point(x, y)
+        blocked = _clear_point(x, y)
+        if blocked:
+            return blocked
+        pyautogui.moveTo(x, y, duration=0.15)
+
+    def turn():
+        """One go; whether the screen moved (None: could not look)."""
+        before = screen_small()
+        pyautogui.scroll(n * perception.WHEEL_NOTCH)
+        time.sleep(SCROLL_WAIT)
+        after = screen_small()
+        return None if before is None or after is None else screen_moved(before, after)
+
+    moved = turn()
+    still = "nothing moved: this is already the end, or what is under the pointer does not scroll"
+    if to not in ("bottom", "top"):
+        out = {"ok": True, "delivered": True, "verified": bool(moved)}
+        if moved is not None:
+            out["screen_changed"] = moved
+            if not moved:
+                out["note"] = still + ". Do not say it scrolled."
+        return out
+    if moved is None:
+        return {"ok": True, "delivered": True, "verified": False, "note": "the screen could not be looked at"}
+    if not moved:
+        return {"ok": True, "delivered": True, "verified": False, "screen_changed": False, "note": still}
+    until, quiet = time.monotonic() + 25, 0
+    while time.monotonic() < until:
+        quiet = 0 if turn() else quiet + 1
+        if quiet >= 2:                                # twice without moving: a page that loads more gets a second chance
+            return {"ok": True, "verified": True, "screen_changed": True, "reached": to}
+    return {"ok": True, "verified": False, "screen_changed": True,
+            "note": f"scrolled for 25 s and it is still moving: the {to} is not reached yet. Say so, or go on."}
+
 
 def move_mouse(x: int, y: int):
     """Just move the cursor somewhere -- hover tooltips/menus, or pointing

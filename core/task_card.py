@@ -16,6 +16,7 @@ Pure data (no Qt): chat_ui.TaskCardWidget draws it, chat_store keeps finished ca
 conversation. Step arguments are never shown -- only the description capabilities gives a call --
 so typed text, paths in secrets and the like do not appear in the card.
 """
+from core.plain import plain
 import itertools
 import time
 
@@ -139,7 +140,7 @@ class TaskCard:
 
     def to_dict(self):
         return {"id": self.id, "task": self.task, "started": self.started, "ended": self.ended,
-                "status": self.status, "why": self.why, "steps": list(self.steps), "changes": list(self.changes),
+                "status": self.status, "why": plain(self.why, "One step didn't work."), "steps": list(self.steps), "changes": list(self.changes),
                 "undone": self.undone, "replay": self.replay, "summary": self.summary()}
 
     @classmethod

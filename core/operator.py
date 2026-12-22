@@ -365,8 +365,8 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
     done = "\n".join(f"{i}. {s}" for i, s in enumerate(history[-12:], start=max(1, len(history) - 11))) or "(nothing yet)"
     added = ""
     if notes:
-        added = ("\nWHAT THE PERSON SAID WHILE YOU WORKED (it overrides your plan; obey it):\n"
-                 + "\n".join(f"- {n}" for n in notes))
+        added = ("\nTHE PERSON HAS SPOKEN SINCE, oldest first. The newest line decides what the job is NOW; whatever it "
+                 "replaces in the goal above is dropped, not finished first:\n" + "\n".join(f"- {n}" for n in notes))
     facts = "\n".join(f"- {f}" for f in ledger.get("facts") or []) or "(none yet)"
     plan = "\n".join(f"- {p}" for p in ledger.get("plan") or []) or "(none yet)"
     texts = "\n".join(obs.get("texts") or [])[:2000]
@@ -393,7 +393,7 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         'ask_person | stuck | look | think>", "mark": <control number, for click/type/scroll>, "find": "<words shown on screen to press when no listed '
         'control has them: the PC finds them by reading the screen>", "text": "<for type>", '
         '"enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+s, enter, tab, esc>", '
-        '"times": <for key>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for '
+        '"times": <for key>, "direction": "<up | down | top | bottom, for scroll: top and bottom go all the way>", "url": "<for open_url>", "app": "<for '
         'open_app>", "window": "<for window: a W number from the DESKTOP list>", "op": "<for window: front | back | minimize | maximize | restore | move | resize>", "x": <for move>, "y": <for move>, "w": <for resize>, "h": <for resize>, '
         '"expect": [<the EXACT change this action makes, one or more of: {"change": "value", '
         '"target": <control number>, "equals": "<the field\'s whole text afterwards>"} | {"change": "visible", "text": '
@@ -1498,12 +1498,14 @@ class Operator:
                     break
             return f"press {keys}" + (f" x{times}" if times > 1 else ""), r
         if kind == "scroll":
-            amount = 5 if str(act.get("direction") or "down").lower().startswith("u") else -5
-            args = {"amount": amount}
+            way = str(act.get("direction") or "down").strip().lower()
+            amount = 5 if way.startswith("u") or way == "top" else -5
+            args = {"amount": amount, **({"to": way} if way in ("top", "bottom") else {})}
             if where is not None:
                 args.update(x=where[0], y=where[1])
             r = self.dispatch("scroll", args)
-            return f"scroll {'up' if amount > 0 else 'down'}" + (f" at {label}" if label else ""), r
+            return f"scroll {way if way in ('top', 'bottom') else 'up' if amount > 0 else 'down'}" + (f" at {label}" if label else "") \
+                + (f" (reached the {r['reached']})" if isinstance(r, dict) and r.get("reached") else ""), r
         if kind == "zoom":
             area = None
             marks = {m["n"]: m for m in obs.get("marks") or []}

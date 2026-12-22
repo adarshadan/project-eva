@@ -213,9 +213,10 @@ register("drag_and_drop", "Press at one point, drag to another and release.",
          verb="reach", locus="coords", approach="walk", recordable=True,
          record_step=lambda a: {"type": "drag", "from_x": a["from_x"], "from_y": a["from_y"],
                                 "to_x": a["to_x"], "to_y": a["to_y"]})
-register("scroll", "Scroll the mouse wheel: positive up, negative down; optionally at x, y.",
-         {"amount": INT(), "x": INT(), "y": INT()}, ["amount"],
-         surface=S.SCREEN, effect=E.INTERACT, fn=dc.scroll, deadline=20,
+register("scroll", "Scroll the window in front (or at x, y). amount: wheel notches, negative down, positive up; 5 is about "
+         "a third of a page. to='bottom' or 'top' goes all the way in one call. The result says whether anything moved.",
+         {"amount": INT(), "to": STR(enum=["bottom", "top"]), "window_handle": HANDLE, "x": INT(), "y": INT()},
+         surface=S.SCREEN, effect=E.INTERACT, fn=dc.scroll, deadline=45,
          verb="scroll", locus="coords", approach="gaze")
 register("move_mouse", "Move the cursor without clicking (hover a menu or tooltip).",
          {"x": INT(), "y": INT()}, ["x", "y"],

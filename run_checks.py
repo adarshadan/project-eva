@@ -3013,7 +3013,7 @@ def no_doom_loops():
     finally:
         llm._CLIENT["c"] = keep_client
 
-    # the agent: a runaway gets one "decide now"; a second ends plainly
+    # the agent: a runaway gets a "decide now" with its own thinking, twice at most; then it ends plainly
     seq = [{"content": "", "tool_calls": [], "reasoning_content": None, "reasoning_leak": False,
             "provider_error": False, "runaway": "went round in circles"},
            {"content": "I'll guess CRANE next.", "tool_calls": [], "reasoning_content": None, "reasoning_leak": False,
@@ -3025,7 +3025,7 @@ def no_doom_loops():
     assert eva.handle("play wordle fairly", mode="voice") == "I'll guess CRANE next."
     assert any("was cut off" in str(m["content"]) for m in sent[-1] if m["role"] == "user")
     seq[:] = [dict(seq_item, runaway="went round in circles") for seq_item in
-              [{"content": "", "tool_calls": [], "reasoning_content": None, "reasoning_leak": False, "provider_error": False}] * 2]
+              [{"content": "", "tool_calls": [], "reasoning_content": None, "reasoning_leak": False, "provider_error": False}] * 3]
     assert "going round in circles" in eva.handle("play wordle fairly", mode="voice")
 
     # corrections said while she works join the task; the stale plan is not acted on
@@ -5363,7 +5363,8 @@ def continuous_activities_play_and_stop():
     fg = {"w": 7}
     h3, done3 = FakeHands(), []
     m3 = A.Manager(on_end=done3.append, foreground=lambda: fg["w"])
-    m3.start(loops.LoopActivity({"kind": "scroll"}, every=0.05, window=7, hands=h3, rect_of=lambda w: (0, 0, 9, 9)))
+    m3.start(loops.LoopActivity({"kind": "scroll"}, every=0.05, window=7, hands=h3, rect_of=lambda w: (0, 0, 9, 9),
+                               grab=lambda r: np.zeros((8, 8, 3), np.uint8) + len(h3.calls) * 40 % 250))
     _t.sleep(0.3)
     fg["w"] = 99
     _t.sleep(0.15)

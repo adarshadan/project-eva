@@ -102,7 +102,9 @@ class LoopActivity(activities.Activity):
         if watch:                       # the middle of the window: past headers, sidebars and her own body
             w, hgt = watch[2] - watch[0], watch[3] - watch[1]
             watch = (watch[0] + w // 8, watch[1] + hgt // 6, watch[2] - w // 8, watch[3] - hgt // 8)
-        before = self._grab(watch) if (watch and self.until in ("end", "text", "gone")) else None
+        scrolls = self.action.get("kind") == "scroll" and self.until == "stopped"
+        before = self._grab(watch) if (watch and (scrolls or self.until in ("end", "text", "gone"))) else None
+        moved_once = False
         last_text_check = 0.0
         while ctx.alive():
             steps = self.action["steps"] if self.action.get("kind") == "sequence" else [self.action]
@@ -119,15 +121,18 @@ class LoopActivity(activities.Activity):
                 return
             if not ctx.alive(self.every):
                 break
-            if watch and self.until == "end":
+            if watch and (scrolls or self.until == "end"):
                 now = self._grab(watch)
                 if perception.changed(before, now) < 0.004:
                     self._static_runs += 1
+                    if not moved_once and scrolls and self._static_runs >= 3:
+                        self.outcome, self.result = "failed", "nothing moves here, so I stopped scrolling"
+                        return
                     if self._static_runs >= 3:   # three repeats without the page moving: the end
                         self.outcome, self.result = "done", f"reached the end after {self.count} times"
                         return
                 else:
-                    self._static_runs = 0
+                    self._static_runs, moved_once = 0, True
                 before = now
             if watch and self.until in ("text", "gone") and time.monotonic() - last_text_check > 1.0:
                 last_text_check = time.monotonic()

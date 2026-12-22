@@ -81,9 +81,10 @@ VISION_LOCATE_BUDGET = 60          # seconds for one locate_on_screen, all passe
 
 # A model call is cut short when its reasoning runs away (eva.log 2026-10-12 00:05: it went round
 # in circles for 70 s): longer than this many seconds before any answer, longer than this many
-# characters, or repeating itself. Set to 120s to allow thorough reasoning on multi-step and writing tasks.
-REASONING_MAX_SECONDS = 120
-REASONING_MAX_CHARS = 24000
+# characters, or repeating itself. 120 s until 2026-12-22, when "move this window" took 42 s to begin. What was worked out
+# is not lost: she goes on from it (core/agent.py).
+REASONING_MAX_SECONDS = 20
+REASONING_MAX_CHARS = 12000
 
 # "low" | "medium" | "high". Set to "low" for fast, responsive voice/chat turns (2-4s latency).
 # Hard tasks (e.g. operator, multi-step planner) dynamically request "medium" when needed.
@@ -596,6 +597,9 @@ OPERATOR_HALT_AT_PAYMENT = False
 OPERATOR_GRID = True
 OPERATOR_GRID_CELL = 70
 OPERATOR_TEMPLATES = ""
+
+# False: the black window shows only what she hears, says and does; warnings and errors go to eva.log alone.
+CONSOLE_DETAILS = False
 
 # Must stay the LAST line: the person's choices override every default above.
 _apply_user_settings()

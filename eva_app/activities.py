@@ -35,7 +35,8 @@ def install(ctx):
         bridge.fire(lambda: avatar.set_status(shown, animated=bool(text)))
 
     def on_activity_end(a):
-        said = (a.result or a.outcome or "done").strip()
+        from core.plain import plain
+        said = plain((a.result or a.outcome or "done").strip(), "That didn't work, so I stopped.")
         said = said[0].upper() + said[1:]
         if not said.endswith((".", "!", "?")):
             said += "."
@@ -43,7 +44,7 @@ def install(ctx):
 
     _activities.MANAGER["m"] = _activities.Manager(
         on_status=on_activity_status, on_end=on_activity_end, body=ActivityBody(),
-        foreground=lambda: dc.get_foreground_app().get("handle"))
+        foreground=lambda: dc.get_foreground_app().get("handle"), exists=dc.window_exists)
     runtime._stop_hooks.append(lambda: _activities.manager().stop("stop"))   # "stop" ends a repeat or game
 
     # ---- implementations that need live objects -------------------------------------

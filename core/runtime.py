@@ -366,7 +366,8 @@ class Runtime:
         if isinstance(result, dict) and result.get("ok"):
             said = f"Opening {r['label']}."
         else:
-            said = f"I couldn't open {r['label']}: {str((result or {}).get('error', 'it did not start'))[:120]}"
+            log.warning(f"Offer {r.get('key')}: could not open it -- {(result or {}).get('error', 'it did not start')}")
+            said = f"I couldn't open {r['label']}."
         self._reply(said, speak=meta.get("speak", False))
 
     def set_paused(self, paused: bool):

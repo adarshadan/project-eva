@@ -19,9 +19,15 @@ def _area(window_handle=None, left=None, top=None, right=None, bottom=None):
 
 
 def _focus(window_handle):
+    """Brings the window forward; the window that is really in front afterwards, to work in and to watch. A repeat tied
+    to a pop-up that would not come forward waited two minutes and did nothing (2026-12-22 15:22)."""
+    import desktop_control as dc
     if window_handle:
-        import desktop_control as dc
         dc.focus_window(window_handle)
+    front = dc.get_foreground_app().get("handle")
+    if front and front != window_handle and not dc.is_own_window(int(front)):
+        return int(front)
+    return window_handle
 
 
 def start_repeating(action, window_handle=None, direction="down", amount=3, keys="", x=None, y=None,
@@ -44,7 +50,7 @@ def start_repeating(action, window_handle=None, direction="down", amount=3, keys
         return {"ok": False, "error": why}
     if until in ("end", "text", "gone") and not window_handle:
         return {"ok": False, "error": f"until={until} needs the window_handle to watch"}
-    _focus(window_handle)
+    window_handle = _focus(window_handle)
     job = loops.LoopActivity(a, every=every, until=until, until_value=until_value or None,
                              window=window_handle, max_seconds=int(float(max_minutes or 10) * 60))
     return act.manager().start(job)

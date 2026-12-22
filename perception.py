@@ -29,6 +29,9 @@ from logger import get_logger
 log = get_logger(__name__)
 
 WINDOWS = sys.platform == "win32"
+# One notch of a wheel. Windows counts 120 to a notch and pyautogui hands its number on as it is: "scroll 5" was a
+# twenty-fourth of a notch, and no page moved (the person, 2026-12-22: "you are not scrolling").
+WHEEL_NOTCH = 120 if WINDOWS else 1
 
 
 def _np():
@@ -270,9 +273,9 @@ class Hands:
             if x is not None and y is not None:
                 self._pg.moveTo(int(x), int(y))
             if horizontal and hasattr(self._pg, "hscroll"):
-                self._pg.hscroll(int(clicks))
+                self._pg.hscroll(int(clicks) * WHEEL_NOTCH)
             else:
-                self._pg.scroll(int(clicks))
+                self._pg.scroll(int(clicks) * WHEEL_NOTCH)
             if x is not None and y is not None:
                 self._pg.moveTo(back[0], back[1])
 

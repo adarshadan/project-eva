@@ -28,6 +28,7 @@ log = get_logger(__name__)
 
 DEFAULT_MAX_SECONDS = 600
 HARD_MAX_SECONDS = 3600
+PAUSE_MAX_SECONDS = 20
 
 
 class Activity:
@@ -76,8 +77,13 @@ class Context:
             while not self.stop_event.is_set() and self._m.foreground() not in (None, self._a.window):
                 if self.stop_event.wait(0.25):
                     return False
-                if time.monotonic() - t0 > 120:
-                    self._a.outcome, self._a.result = "stopped", "you switched to another window, so I stopped"
+                if not self._m.exists(self._a.window):
+                    self._a.outcome, self._a.result = "stopped", "I stopped: the window I was working in is closed"
+                    return False
+                if time.monotonic() - t0 > PAUSE_MAX_SECONDS:
+                    # What is known, not who did it: her own clicks and the system change windows too (2026-12-22:
+                    # "you switched to another window" was said to a person who had not touched anything).
+                    self._a.outcome, self._a.result = "stopped", "I stopped: the window I was working in was no longer in front"
                     return False
             self.paused_for += time.monotonic() - t0
             self._m.status(self._a.title)
@@ -89,11 +95,13 @@ class Context:
 
 
 class Manager:
-    def __init__(self, *, on_status=None, on_end=None, body=None, foreground=None, clock=time.monotonic):
+    def __init__(self, *, on_status=None, on_end=None, body=None, foreground=None, clock=time.monotonic,
+                 exists=None):
         self._on_status = on_status or (lambda text: None)
         self._on_end = on_end or (lambda activity: None)
         self.body = body                                     # optional: keep_clear(region), mood(outcome), pose(on)
         self._foreground = foreground or (lambda: None)
+        self._exists = exists or (lambda window: True)
         self._lock = threading.Lock()
         self.current = None
         self._ctx = None
@@ -106,6 +114,12 @@ class Manager:
             return self._foreground()
         except Exception:
             return None
+
+    def exists(self, window):
+        try:
+            return bool(self._exists(window))
+        except Exception:
+            return True
 
     def status(self, text):
         try:

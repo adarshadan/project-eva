@@ -103,7 +103,7 @@ def install(ctx):
     agent.screen_reader = read_screen_for_stuck_check
 
     def on_voice_error(err):
-        show_text(f"(I couldn't speak that: {err[:80]})", 4000)
+        log.warning(f"Could not speak a line: {err}")          # the line itself is in her bubble to read
 
     def pause_mic():
         if mic["muted"] or not voice.is_listening():

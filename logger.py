@@ -49,6 +49,26 @@ except Exception as _e:   # never stop Eva from starting over a log filter
     logging.getLogger(__name__).warning(f"Log redaction is off: {_e}")
 
 
+class _Console(logging.Filter):
+    """The black window shows what she hears, says and does. Warnings, errors and the libraries' own messages are for
+    eva.log, which has everything (the person, 2026-12-22: "that's not something user should be able to see").
+    CONSOLE_DETAILS in config.py, or EVA_CONSOLE=full, brings them back."""
+    SHOWN = ("__main__", "core.runtime")
+
+    def filter(self, record):
+        if _os.environ.get("EVA_CONSOLE") == "full":
+            return True
+        config = sys.modules.get("config")
+        if config is None or getattr(config, "CONSOLE_DETAILS", True):
+            return True
+        return record.levelno < logging.WARNING and record.name in self.SHOWN
+
+
+for _h in logging.getLogger().handlers:
+    if type(_h) is logging.StreamHandler:
+        _h.addFilter(_Console())
+
+
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 

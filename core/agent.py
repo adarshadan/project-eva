@@ -597,11 +597,12 @@ class Agent:
                 continue                         # this plan did not know it: do not act on it
             if out.get("runaway"):
                 runaways += 1
-                if runaways > 1:
+                if runaways > 2:
                     return ("I'm going round in circles on this one and could not decide. Could you tell me the "
                             "next step, or say it a different way?")
                 self.messages.append({"role": "user", "content": (
-                    f"[system] Your own thinking {out['runaway']} and was cut off. Do not re-derive everything: "
+                    f"[system] Your own thinking {out['runaway']} and was cut off. What you had worked out so far:\n<<<\n"
+                    f"{str(out.get('thought') or '')[-3000:]}\n>>>\nDo not re-derive everything: "
                     "decide NOW from what you already know -- take ONE next action, or tell the person in one "
                     "short sentence what you are unsure about.")})
                 continue
@@ -705,9 +706,10 @@ class Agent:
                               "error": "not run: the person said something new while you were working -- re-plan"}
                 else:
                     acting = self._acts(tc["name"], tc["args"])
+                    seen = self._picture_before(tc["name"], acting)
                     result = self._judge("before", tc["name"], tc["args"], acting)
                     if result is None:
-                        result = self.dispatch(tc["name"], tc["args"])
+                        result = self._with_evidence(seen, self.dispatch(tc["name"], tc["args"]))
                     self._judge("after", tc["name"], tc["args"], acting, result)
                 self.turn.tools.append((tc["name"], bool(result.get("ok"))))
                 self.turn.results.append((tc["name"], capabilities.effect_of(tc["name"], tc["args"]), result))
@@ -779,6 +781,39 @@ class Agent:
 
         # On the replay worker, after this task's screenshots: never on the reply's path.
         trace.finish_later(reply, failed=bool(why), why=why, then=kept)
+
+    # ---- what a blind step really did ------------------------------------------------------------
+    @staticmethod
+    def _picture_before(name, acting):
+        """A small grey picture of the screen before a step that acts on it; None when there is nothing to compare."""
+        tool = registry.get(name)
+        if not acting or name == "operate_computer" or tool is None \
+                or getattr(getattr(tool, "surface", None), "value", "") not in _SCREEN_SURFACES:
+            return None
+        try:
+            import desktop_control as dc
+            return dc.screen_small()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _with_evidence(before, result):
+        """A key, a drag, a right click: "delivered" only means it was sent. Whether the screen changed is added, so that
+        she does not take a step that did nothing for done (scrolling, 2026-12-22). Steps that checked themselves stay."""
+        if before is None or not isinstance(result, dict) or not result.get("delivered") or result.get("verified") \
+                or "screen_changed" in result:
+            return result
+        try:
+            import desktop_control as dc
+            time.sleep(0.35)
+            after = dc.screen_small()
+            if after is None:
+                return result
+            changed = dc.screen_moved(before, after)
+        except Exception:
+            return result
+        note = {} if changed else {"note": "nothing on screen visibly changed: it may not have worked. Check before you say it did."}
+        return {**result, "screen_changed": bool(changed), **note}
 
     # ---- noticing that she is stuck --------------------------------------------------------
     STUCK_AFTER = 3
