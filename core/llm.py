@@ -30,6 +30,8 @@ _CLIENT = {"c": None}          # the checks put a scripted client here; Eva itse
 def _echo(text):
     """The live console echo of her thinking and reply. Never allowed to break a turn: a console that
     cannot show a character (cp1252 and U+202F, 2026-10-28 benchmark) or no console at all (pythonw)."""
+    if not getattr(config, "CONSOLE_DETAILS", True):
+        return                      # her raw thinking is in eva.log; it is full of what failed and of the framework's notes
     try:
         print(text, end="", flush=True)
     except (UnicodeEncodeError, OSError, ValueError, AttributeError):
@@ -386,7 +388,9 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
     if providers.is_nim(ref) or _CLIENT["c"] is not None:
         # MiniMax and Nemotron on NVIDIA endpoints support granular reasoning budget control.
         # Tunable in config.py (REASONING_EFFORT).
-        kw["extra_body"] = {"reasoning_effort": providers.effort(ref, getattr(_THINK, "effort", None) or config.REASONING_EFFORT)}
+        level = getattr(_THINK, "effort", None) or config.REASONING_EFFORT
+        kw["extra_body"] = ({"chat_template_kwargs": {"enable_thinking": False}} if level == "off" else   # as vision.py asks
+                            {"reasoning_effort": providers.effort(ref, level)})
     if not tools:                         # a plain question (planning): no tool list at all
         kw.pop("tools", None)
         kw.pop("tool_choice", None)

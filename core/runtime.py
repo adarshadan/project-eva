@@ -149,6 +149,7 @@ class Runtime:
         self.pending_offer = None       # predictive help: {"r": routine, "at": time} awaiting yes / no
         self.last_person_at = time.time()   # the person's last message: how long nobody needed her (boredom)
         agent.on_say = self._say_while_working
+        agent.on_ask = self._ask_person
         self._live = None               # this turn's early speech (core/live_reply.py)
         self._worker = threading.Thread(target=self._loop, name="eva-task-lane", daemon=True)
 
@@ -508,6 +509,11 @@ class Runtime:
             self._reply(line, speak=self._speaks())
         else:
             log.info(f"Not saying a long line while working: {text[:80]!r}...")
+
+    def _ask_person(self, text: str):
+        """She needs an answer to go on: always said and shown, whatever its length. 2026-12-22 16:09: the question was
+        "a long line while working", so nothing was said, and she waited for the answer in silence for 100 seconds."""
+        self._reply(text, speak=self._speaks())
 
     def _start_live(self, mode):
         """Early speech for a turn the person will hear. None: the reply is spoken when it is complete."""

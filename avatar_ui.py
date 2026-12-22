@@ -707,6 +707,9 @@ class AvatarWidget(QWidget):
         (2026-10-11: the bubble's dots and "Thinking..." below said the same thing twice)."""
         text = str(text or "")
         if text and not any(text.startswith(s) for s in self.PILL_STATES):
+            from core.plain import plain
+            text = plain(text, "One moment")
+            log.info(f"Bubble (doing): {text[:160]!r}")
             self.bubble.show_status(text, anchor=self._bubble_anchor())
             return
         if text != "Speaking":
@@ -1041,6 +1044,7 @@ class AvatarWidget(QWidget):
         return self.geometry().topLeft() + QPoint(self.width() // 2, int(self.height() * 0.06))
 
     def show_text(self, text: str, duration_ms: int = 5000):
+        log.info(f"Bubble: {str(text)[:200]!r}")                # what the person saw, so that a report can be traced
         self.bubble.show_text(text, duration_ms, anchor=self._bubble_anchor())
 
     def show_typing(self, on: bool = True):

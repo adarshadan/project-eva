@@ -582,7 +582,8 @@ def install(ctx):
             return
         msg = idle_behavior.check_for_suggestion()
         if msg:
-            avatar.show_text(msg)
+            from core.plain import plain
+            avatar.show_text(plain(msg))
             last_suggestion["t"] = time.time()
     suggestion_timer.timeout.connect(suggestion_tick)
     suggestion_timer.start(config.SUGGESTION_CHECK_INTERVAL_SECONDS * 1000)

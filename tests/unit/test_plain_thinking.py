@@ -106,3 +106,58 @@ def test_no_name_is_built_in(tmp_path):
     assert not n.words and not n.misheard and n.put_right("open the cloud desktop") == ("open the cloud desktop", [])
     n.written("Done. It's already open, so I brought Claude to the front.")
     assert n.put_right("close this clot code window")[0] == "close this Claude code window"
+
+
+# ---- 2026-12-22, 16:05-16:12: "piss poor reasoning", "randomly gets stuck", "random errors popup in her thoughts" -------------
+def test_what_changed_is_told_in_the_screens_own_words():
+    """The right word was typed after one stray letter; the history said "the window changed", and she took it for done."""
+    def row(letters):
+        return screen("Quiz", [mark(i + 1, "button", f"letter {i + 1}, {x}", 100 * i, 50) for i, x in enumerate(letters)])
+    how, said = op.local_check({"action": "type", "text": "ENVOY"}, row(["empty"] * 5), row(list("EENVO")))
+    assert how == "changed" and "letter 1, E" in said and "letter 2, E" in said and "letter 5, O" in said
+
+
+def test_a_question_while_she_works_is_answered_and_is_no_order():
+    told, notes = [], [["Eva, is that even a word? I don't get it."]]
+    m = FakeModel([{"answer": "One letter slipped in; I'm fixing it.", "actions": [{"action": "click", "mark": 3}]},
+                   {"answer": "again", "action": "done", "say": "ok"}])
+    pc = FakePC([screen("Form", FORM), screen("Sent", FORM)], lambda pc, t, a: setattr(pc, "i", 1))
+    make(pc, m, take_notes=lambda: notes.pop() if notes else [], tell=told.append).run("play")
+    assert told == ["One letter slipped in; I'm fixing it."], "said once"
+    assert "FORBID" not in m.asked[0][1] and "is that even a word" in m.asked[0][1]
+
+
+def test_a_question_to_the_person_is_always_asked_aloud():
+    """"Not saying a long line while working": the question itself, and then 100 seconds of silence."""
+    from core.agent import Agent
+    said, asked = [], []
+    a = Agent.__new__(Agent)
+    a.on_say, a.on_ask = said.append, asked.append
+    a._on_state, a._should_abort, a.activity = (lambda *x: None), (lambda: True), ""
+    a._take_interjections = lambda: []
+    long = "I'm stuck on this step, " * 12
+    assert a.wait_for_person(long) is None and asked == [long] and not said
+    q = []
+    o = make(FakePC([screen("Form", FORM)]), FakeModel([]), wait_person=lambda t: q.append(t) or "yes")
+    o._ask_when_stuck("Play the game in the window titled 'x' and then many more words " * 5, ["type 'a' -- FAILED: name 're'"], [], [])
+    assert len(q[0]) < 100 and "FAILED" not in q[0]
+
+
+def test_the_finish_does_not_think_again(monkeypatch):
+    seen = {}
+
+    def create(**k):
+        seen.update(k)
+        d = types.SimpleNamespace(content="{}", tool_calls=None, reasoning_content=None)
+        return iter([types.SimpleNamespace(choices=[types.SimpleNamespace(delta=d)])])
+    monkeypatch.setitem(llm._CLIENT, "c", types.SimpleNamespace(chat=types.SimpleNamespace(
+        completions=types.SimpleNamespace(create=create))))
+    with llm.thinking("off", 15):
+        llm._call_model([], "s", None)
+    assert seen["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+def test_her_raw_thinking_stays_out_of_the_black_window(monkeypatch, capsys):
+    monkeypatch.setattr(config, "CONSOLE_DETAILS", False)
+    llm._echo("[Eva thinking] the vision service is busy")
+    assert capsys.readouterr().out == ""

@@ -46,8 +46,18 @@ class ModelBrain:
         if str(out.get("content") or "").strip() or not out.get("runaway") or len(thought) < 200:
             return out
         log.info("Thinking was cut off -- answering from what was worked out so far")
+        msgs = [{"role": "user", "content": prompt + FINISH.format(thought=thought[-7000:])}]
+        # Thinking switched off, and not the model that was just too slow: 2026-12-22 16:07-16:09 the finishing answer thought
+        # again, was cut off again, and four minutes brought one step.
+        try:
+            with llm.thinking("off", 15):
+                done = llm.call(msgs, system, None)
+            if str(done.get("content") or "").strip():
+                return done
+        except Exception as e:
+            log.info(f"The quick finish did not work ({type(e).__name__}: {str(e)[:100]})")
         with llm.thinking("low", 15):
-            return ask([{"role": "user", "content": prompt + FINISH.format(thought=thought[-7000:])}])
+            return ask(msgs)
 
     def text(self, prompt, tier="strong", system=SYSTEM):
         """tier "hard": a step that has to be worked out -- the main chain, thinking longer."""

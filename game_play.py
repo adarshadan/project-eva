@@ -52,6 +52,9 @@ def game_rules(name):
         with open(_path(name), encoding="utf-8") as f:
             card = json.load(f)
         return {"ok": True, "found": True, "game": card.get("name", name), "rules": card.get("rules", ""),
+                "note": ("Your own notes from before. How the thing works may be right and how you handled it wrong: what the "
+                         "screen shows wins. When a step from these notes does something you did not mean, stop doing it and "
+                         "correct the notes with save_game_rules."),
                 "saved": card.get("saved", ""), "sources": card.get("sources", [])}
     except (OSError, ValueError):
         return {"ok": True, "found": False, "game": name,

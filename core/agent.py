@@ -132,7 +132,7 @@ class Agent:
         except (TypeError, ValueError):
             minutes = 5
         if say:
-            self.on_say(str(say))
+            (getattr(self, "on_ask", None) or self.on_say)(str(say))
         self._on_state("waiting", "waiting for you")
         log.info(f"Waiting for the person (up to {minutes:g} min): {str(say)[:100]!r}")
         end = time.monotonic() + minutes * 60
@@ -175,7 +175,7 @@ class Agent:
                 return llm.call([{"role": "user", "content": prompt_text}], op.PLANNER_SYSTEM, None)["content"]
         o = op.Operator(self.dispatch, self._operator_observe, self._operator_decide,
                         wait_person=lambda q: self.wait_for_person(q, 5),
-                        should_stop=self._should_abort or (lambda: False), take_notes=notes,
+                        should_stop=self._should_abort or (lambda: False), take_notes=notes, tell=lambda t: self.on_say(t),
                         to_screen=op.to_screen_vision, max_steps=max_steps,
                         plan=plan if getattr(config, "OPERATOR_PLANNER", True) else None,
                         capture=op.capture_screen, **self._operator_text_first())
@@ -546,21 +546,10 @@ class Agent:
             said = []
         for text, mode in said:
             log.info(f"Folded into the running task: {text!r}")
-            tl = text.lower()
-            is_stop = any(w in tl for w in ("stop", "cancel", "halt", "forget it", "never mind", "drop it", "abort"))
-            is_neg = any(w in tl for w in ("don't", "do not", "never", "not ", "wrong", "avoid"))
-            if is_stop:
-                constraint = ("\n[system] TASK CANCELLATION: The person explicitly told you to STOP / CANCEL what you are doing! "
-                              "Drop the previous task immediately, do not perform further research or tools on it, do not keep it pending, "
-                              "and focus strictly and only on what they ask now.")
-            elif is_neg:
-                constraint = ("\n[system] CRITICAL NEGATIVE CONSTRAINT: The person explicitly told you to avoid this! "
-                              "You MUST strictly follow this and NEVER perform or repeat the forbidden action.")
-            else:
-                constraint = ""
             self.messages.append({"role": "user", "content": (
-                f"[{mode}, said while you were working] {text}\n[system] This changes or corrects what you are "
-                f"doing: take it into account from now on (it may override your plan). Stop only if they asked you to.{constraint}")})
+                f"[{mode}, said while you were working] {text}\n[system] Read it for what it means: a question gets a short "
+                "answer now, in the text beside your next tool call; a correction changes what you do from here on; an order to "
+                "stop or drop something ends that part at once. The newest words win over your plan.")})
             self.turn.text = f"{self.turn.text}\n{text}"
             self.turn.judge.person_spoke()
         return bool(said)

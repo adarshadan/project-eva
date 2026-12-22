@@ -25,6 +25,7 @@ something needs THEM (a login, a phone number, an OTP, a choice) the loop asks a
 Pure orchestration: observe / decide / dispatch / wait_person / should_stop are injected, so the
 checks drive it with a scripted model and a fake screen.
 """
+import collections
 import json
 import re
 import os
@@ -366,7 +367,9 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
     added = ""
     if notes:
         added = ("\nTHE PERSON HAS SPOKEN SINCE, oldest first. The newest line decides what the job is NOW; whatever it "
-                 "replaces in the goal above is dropped, not finished first:\n" + "\n".join(f"- {n}" for n in notes))
+                 "replaces in the goal above is dropped, not finished first. A question is not an order: answer it in "
+                 "\"answer\" and go on. A remark that something looks wrong means: compare the screen with what you intended, "
+                 "and correct it:\n" + "\n".join(f"- {n}" for n in notes))
     facts = "\n".join(f"- {f}" for f in ledger.get("facts") or []) or "(none yet)"
     plan = "\n".join(f"- {p}" for p in ledger.get("plan") or []) or "(none yet)"
     texts = "\n".join(obs.get("texts") or [])[:2000]
@@ -387,7 +390,8 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "between, for example: click a field, type, press tab, type, press enter. END the list at the first "
         "action that opens a new page, window, dialog or menu: you will see that result before the next list.\n"
         "Reply with ONLY one JSON object, no other text:\n"
-        '{"see": "<what is in front now, and whether the last steps worked>", "facts": ["<what you know that '
+        '{"see": "<what is in front now, and whether the last steps did exactly what you meant>", "answer": "<only if the '
+        'person has just asked or remarked something: one short spoken sentence back>", "facts": ["<what you know that '
         'matters for the goal>"], "plan": ["<the steps still left after this list, short>"], "actions": [{"action": '
         '"<click | double_click | right_click | type | key | scroll | wait | open_url | open_app | window | done | '
         'ask_person | stuck | look | think>", "mark": <control number, for click/type/scroll>, "find": "<words shown on screen to press when no listed '
@@ -424,6 +428,9 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "breaks a fact is wrong, choose another.\n"
         "- done, ask_person, stuck, look and think stand ALONE in the list. done ONLY when the controls and text above "
         "SHOW the goal achieved; say what shows it.\n"
+        "- After typing, read what is really there now, character by character, and compare it with what you meant. Something "
+        "missing, doubled or extra: remove it and put it right BEFORE you confirm. Do not press a key, letter or button just to "
+        "\"get the focus\" where pressing it also enters something.\n"
         "- If a step did not change the screen, do something DIFFERENT next.\n"
         "- To correct what you typed, press backspace (key) rather than an on-screen Delete button.\n"
         "- EVERY action needs why, expect and risk: code checks each before it runs and refuses one that "
@@ -491,7 +498,7 @@ def parse_actions(raw, batch_max=BATCH_MAX):
         out.append(it)
         if len(out) >= max(1, int(batch_max or BATCH_MAX)):
             break
-    env = {k: data.get(k) for k in ("see", "facts", "plan") if data.get(k) is not None}
+    env = {k: data.get(k) for k in ("see", "facts", "plan", "answer") if data.get(k) is not None}
     return env, out
 
 
@@ -641,6 +648,25 @@ def vision_out():
     return time.monotonic() < _VISION_OUT["until"]
 
 
+def _whats_new(before, after, limit=220):
+    """What the change consists of, in the screen's own words: "the window changed" let a wrong result pass as right
+    (2026-12-22 16:08: one letter too many had landed in front of the word, and nobody told her)."""
+    def lines(o):
+        return [f"{m.get('name')}{_state_note(m)}".strip() for m in (o or {}).get("marks") or [] if m.get("name")] + \
+            [t.strip() for t in (o or {}).get("texts") or [] if str(t).strip()]
+    old = collections.Counter(lines(before))
+    new = []
+    for x in lines(after):
+        if old[x] > 0:
+            old[x] -= 1
+        elif x not in new:
+            new.append(x)
+    if not new or len(new) > 40:
+        return ""
+    shown = " | ".join(new)
+    return "; new on it now: " + (shown if len(shown) <= limit else shown[:limit] + "...")
+
+
 def local_check(act, before, after):
     """After one action, from the control lists alone (no picture, no model):
     ("confirmed" | "changed" | "unchanged" | "unknown", words for the history)."""
@@ -657,7 +683,7 @@ def local_check(act, before, after):
     if expect and expected_seen(expect, after) and (moved or not expected_seen(expect, before)):
         return "confirmed", f"confirmed: '{expect[:60]}' is on screen"
     if moved:
-        return "changed", "the window changed" + (f", but '{expect[:60]}' is not listed -- not confirmed"
+        return "changed", "the window changed" + _whats_new(before, after) + (f", but '{expect[:60]}' is not listed -- not confirmed"
                                                   if expect else "")
     if act["action"] in ("type", "wait"):
         # a field's text is often not in the control list; typing is checked by what follows
@@ -678,7 +704,7 @@ def local_check(act, before, after):
 
 # ---- the loop -------------------------------------------------------------------------------------
 class Operator:
-    def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None,
+    def __init__(self, dispatch, observe, decide, *, wait_person=None, should_stop=None, take_notes=None, tell=None,
                  to_screen=None, sleep=time.sleep, max_steps=MAX_STEPS, plan=None, observe_text=None,
                  decide_text=None, batch_max=BATCH_MAX, router_on=True, min_marks=6, settle_text=0.35,
                  halt_when=None, capture=None, local_tier=True, belief=None):
@@ -700,6 +726,8 @@ class Operator:
         self.wait_person = wait_person or (lambda q: None)
         self.should_stop = should_stop or (lambda: False)
         self.take_notes = take_notes or (lambda: [])
+        self.tell = tell or (lambda text: None)
+        self._answered = 0                      # how many of the person's remarks she has answered
         self.to_screen = to_screen or _default_to_screen
         self.sleep, self.max_steps = sleep, max(1, min(int(max_steps or MAX_STEPS), 60))
         self.pinned = None                     # the window the job is being done in
@@ -1058,10 +1086,6 @@ class Operator:
         self.executor.assert_idle()                     # no planning while a step is unverified
         extra = ["What exists now (read by code, trust it over your memory):\n" +
                  "\n".join(f"  - {s}" for s in self.belief.summary())]
-        for n in notes:
-            nl = n.lower()
-            if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
-                extra.append(f"THE PERSON FORBIDS (mandatory): '{n}'.")
         if route.why.startswith("stuck"):
             tried = [h for h in history if not h.startswith("(")][-8:]
             extra.append("YOU ARE STUCK: the last rounds did not move the job on. Re-read the GOAL. Already tried "
@@ -1084,6 +1108,13 @@ class Operator:
         if isinstance(env.get("plan"), list):
             self.ledger["plan"] = [str(p_)[:160] for p_ in env["plan"] if str(p_).strip()][:12]
         self._last_see = str(env.get("see") or "")[:400]
+        said = " ".join(str(env.get("answer") or "").split())[:200]
+        if said and len(notes) > self._answered:             # the person asked something while she worked: she answers
+            self._answered = len(notes)
+            try:
+                self.tell(said)
+            except Exception:
+                log.exception("Could not answer the person")
         first = acts[0]
         kind = first["action"]
         log.info(f"Operator text round ({route.tier}): {len(acts)} action(s): "
@@ -1102,6 +1133,7 @@ class Operator:
             if answer is None:
                 return self._end(False, f"waiting for you: {q}", steps, history, notes, needs_person=q)
             history.append(f"asked the person: {q!r} -- they said: {answer!r}")
+            self._back_to_work(tobs)
             return None
         planned, now, progress, failed, after = tobs, tobs, False, False, None
         for a, b in zip(acts, acts[1:]):
@@ -1329,15 +1361,31 @@ class Operator:
         """Rethinking did not help: ask the person, with a short note of where it is stuck. Their answer goes
         into the history and the job goes on; no answer ends it as waiting for them."""
         last = next((h for h in reversed(history) if not h.startswith("(")), "")
-        q = (f"I'm stuck on \"{goal[:90]}\": {last[:140]}. What should I try?" if last else
-             f"I'm stuck on \"{goal[:90]}\". What should I try?")
+        del last                                     # what failed is in the history and the log, not in her mouth
+        q = "I'm stuck on this step. Shall I try once more, or would you like me to stop?"
         answer = self.wait_person(q)
         if answer is None:
             return self._end(False, f"stuck, waiting for you: {q}", steps, history, notes, needs_person=q)
         history.append(f"I was stuck and asked the person -- they said: {answer!r}")
+        self._back_to_work(None)
         self._text_misses, self._recovering, self._failures = 0, 0, []
         self.score.best_since_progress = self.score.total      # a new start: or she asks the same again, answer unused
         return None
+
+    def _back_to_work(self, obs):
+        """After talking with the person another window may be in front (they clicked somewhere, or answered in the chat):
+        the job's own window comes back before she reads the screen again."""
+        window = self.pinned or (obs or {}).get("window")
+        if not window:
+            return
+        try:
+            now = self._read_text()
+            if now is not None and now.get("window") != window:
+                self.executor.code_step("focus_window", {"window_handle": window},
+                                        "bring the job's window back after talking", self._read_for(now))
+                self._fresh = None
+        except Exception:
+            log.exception("Could not bring the job's window back")
 
     def _fail(self, act, result, before, after, done_text):
         """A step that did not work: why (core/recovery.py), kept for the review and the no-repeat rule."""
@@ -1361,11 +1409,6 @@ class Operator:
         the screen, never a plan made without looking). What a task has established so far is in the notes
         the model keeps itself ("facts"), for any app -- no game or app is known in advance."""
         parts = []
-        if notes:
-            for n in notes:
-                nl = n.lower()
-                if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
-                    parts.append(f"USER NEGATIVE CONSTRAINT (MANDATORY): '{n}'. Never perform or repeat this forbidden action!")
         last = history[-1] if history else ""
         stuck = bool(last) and any(k in last for k in ("did NOT change", "FAILED", "WARNING", "does not fit"))
         if self._recovering and self._failures:
