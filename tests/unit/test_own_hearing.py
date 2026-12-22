@@ -1,0 +1,93 @@
+"""2026-12-22: "cloud desktop", "model game", "fodal": names are heard on this PC and put right, and spelling teaches."""
+import types
+
+import numpy as np
+import pytest
+
+import config
+import stt_own
+from core import hearing, llm, names
+from core.runtime import Runtime
+
+
+@pytest.fixture
+def known(tmp_path):
+    n = names.Names(path=str(tmp_path / "names.json"))
+    n.load(["Claude", "Brave", "File Explorer", "Visual Studio Code", "Notepad"])
+    return n
+
+
+@pytest.mark.parametrize("heard,meant", [
+    ("Okay, can you open the cloud desktop window?", "Okay, can you open the Claude desktop window?"),
+    ("open up the waddle game and play it fairly", "open up the Wordle game and play it fairly"),
+    ("play wardle", "play Wordle"),
+    ("Waddle game.", "Wordle game."),
+])
+def test_a_name_said_where_a_name_belongs(known, heard, meant):
+    text, changed = known.put_right(heard)
+    assert text == meant and len(changed) == 1
+
+
+@pytest.mark.parametrize("text", [
+    "there is not a cloud in the sky", "upload it to the cloud", "open the window", "play a game", "can you make it wider",
+    "close the door", "show me the code", "open notepad and write a list", "open Claude", "start again", "run the model",
+    "open the file explorer", "play the game fairly", "go to the right side", "show me the weather", "find the cold drink"])
+def test_ordinary_words_stay(known, text):
+    assert known.put_right(text) == (text, [])
+
+
+def test_spelling_teaches_the_name_and_the_mishearing(known, tmp_path):
+    text, changed = known.put_right("model W. O. R. D. L. E.")
+    assert text.startswith("Wordle") and changed == [("model", "Wordle")]
+    assert known.put_right("open up the model game")[0] == "open up the Wordle game"
+    assert known.put_right("which model are you")[0] == "which model are you"
+    known.put_right("open zerodha z e r o d h a")
+    again = names.Names(path=str(tmp_path / "names.json"))
+    again.load()
+    assert again.known("zerodha") == "Zerodha" and again.put_right("play the model game")[0] == "play the Wordle game"
+
+
+def test_the_model_is_told_what_was_heard(monkeypatch, known):
+    monkeypatch.setattr(names, "NAMES", known)
+    out = hearing.annotate("open cloud desktop")
+    assert out.startswith("open Claude desktop\n") and '"Claude" was heard as "cloud"' in out
+
+
+def test_her_own_hearing(monkeypatch):
+    monkeypatch.setattr(config, "STT_BACKEND", "own")
+    monkeypatch.setattr(stt_own, "_state", {"model": None, "thread": None, "again_at": 0.0})
+    monkeypatch.setattr(stt_own, "_open", lambda: 1 / 0)
+    assert stt_own.transcribe(b"\0\0" * 16000) is None, "not ready: another recogniser listens"
+    got = []
+    m = types.SimpleNamespace(recognize=lambda x, sample_rate: got.append((x.dtype, len(x), sample_rate)) or " Open Claude. ")
+    stt_own._state["model"] = m
+    assert stt_own.transcribe(b"\0\x40" * 16000) == "Open Claude." and got == [(np.dtype("float32"), 16000, 16000)]
+    assert stt_own.transcribe(b"\0\0" * 100) == ""
+
+
+def test_qwen_is_asked_in_words_it_knows():
+    import providers
+    assert [providers.effort("qwen/qwen4-35b-a3b", x) for x in ("low", "medium", "high")] == ["low", "high", "high"]
+    assert providers.effort("nvidia/nemotron-3.5-super-vl-120b-a12b", "medium") == "medium"
+
+
+def test_a_plan_in_json_is_an_answer_when_json_was_asked_for(monkeypatch):
+    said = 'We need to resize the window. Use resize_window.\n{"window_handle": 5}'
+    d = types.SimpleNamespace(content=said, tool_calls=None, reasoning_content=None)
+    stream = [types.SimpleNamespace(choices=[types.SimpleNamespace(delta=d)])]
+    c = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=lambda **k: iter(stream))))
+    monkeypatch.setitem(llm._CLIENT, "c", c)
+    assert llm._call_model([], "s", None)["content"] == said
+    assert llm._call_model([], "s", [{"type": "function"}])["content"] == "", "a spoken reply is still guarded"
+
+
+def test_closing_her_ends_the_task():
+    import queue
+    import threading
+    r = Runtime.__new__(Runtime)
+    r._stop, r._mode, r._q = threading.Event(), "voice", queue.Queue()
+    assert not r.should_abort()
+    r.close()
+    assert r.should_abort() and r.stop_requested()
+    r._stop.clear()
+    assert r.should_abort(), "and nothing clears it"

@@ -110,7 +110,7 @@ her ask about more with `CONFIRM_EFFECTS` in `config.py`.
 
 | What | Where it goes |
 |---|---|
-| Your voice, while the microphone is on | NVIDIA speech recognition |
+| Your voice, while the microphone is on | Stays on your PC; Google speech recognition only until her hearing is downloaded, or as a backup |
 | What you ask, and the screen text needed to answer | NVIDIA's hosted models |
 | A screenshot, only when reading the screen as text is not enough | NVIDIA's hosted vision model |
 | What she says, to make her voice | Stays on your PC; Microsoft Edge only until her voice is downloaded, or as a backup |

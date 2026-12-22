@@ -44,6 +44,7 @@ mss==10.2.0
 multidict==6.9.1
 numpy==2.4.6
 nvidia-riva-client==2.27.0
+onnx-asr==0.13.0
 onnxruntime==1.32.0
 openai==3.8.0
 opencv-python==5.0.0.93

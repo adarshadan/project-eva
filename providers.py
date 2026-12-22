@@ -229,6 +229,13 @@ def clean_messages(ref: str, messages: list) -> list:
     return [{k: v for k, v in m.items() if k in _STANDARD_MESSAGE_KEYS} for m in messages]
 
 
+def effort(ref: str, level: str) -> str:
+    """How hard to think, in this model's own words: Qwen 4 knows low, high and xhigh and refuses "medium"."""
+    if "qwen4" in ref.lower() and str(level) not in ("none", "low", "high", "xhigh"):
+        return "high" if level == "medium" else "low"
+    return level
+
+
 def describe(ref: str) -> str:
     name, model = parse(ref)
     return model if name == DEFAULT else f"{model} via {name}"

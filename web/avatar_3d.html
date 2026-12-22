@@ -2727,6 +2727,10 @@ window.pointAt = function (screenX, screenY, duration = 1.6) {
 // ---- walking: weight eased in and out; she turns toward where she is going ---
 let walkW = 0, walkPhase = 0, facing = 0, facingTarget = 0;
 let walkRate = 0;            // stride radians per second matched to the ground speed (0 = the fixed default)
+// Turned to one side without walking (the moonwalk): -1 left, 0 the person, 1 right.
+window.setFacing = function (direction) {
+  facingTarget = Math.max(-1, Math.min(1, direction || 0)) * T('SIDE_TURN', 1.2);
+};
 window.setLocomotion = function (moving, direction, speedPx, heightPx) {
   facingTarget = moving ? Math.max(-1, Math.min(1, direction || 0)) * T('WALK_TURN', 0.75) : 0;
   // 2026-10-28: a fixed stride rate at any speed made her feet slide. One stride cycle (two steps) covers

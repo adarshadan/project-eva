@@ -116,6 +116,11 @@ def start(ctx):
     import tts_local
     if tts_local.enabled():
         tts_local.warm()                            # her own voice is read (once: downloaded) while she gets ready
+    import stt_own
+    if stt_own.enabled():
+        stt_own.warm()
+    from core import names
+    names.NAMES.warm()
 
     woke = (None, None)
     if config.OWN_LIFE:
@@ -144,6 +149,7 @@ def start(ctx):
 
     def goodbye():
         log.info("Shutting down.")
+        runtime.close()          # 2026-12-22 13:25: she went on with a game for 30 s after she had been closed
         try:
             from core import own_life
             if config.OWN_LIFE:

@@ -405,17 +405,24 @@ class Runtime:
         log.info(f"Stop requested: speech_interrupted={interrupted} busy={self.agent.busy} queued_dropped={dropped}")
         self._show_text("Okay, stopped.", 1500)
 
+    def close(self):
+        """Eva is being closed: the running task ends at its next step and nothing new begins. Her goodbye is still said."""
+        self.closed = True
+        self._stop.set()
+
+    closed = False
+
     def queued(self) -> int:
         return self._q.qsize()
 
     # ---- task lane ----------------------------------------------------------------------
     def stop_requested(self) -> bool:
-        return self._stop.is_set()
+        return self.closed or self._stop.is_set()
 
     def should_abort(self) -> bool:
         """A stop ends the running task. What the person SAYS while she works no longer ends it
         (core/agent.py folds it in); only an unprompted observation still gives way to them."""
-        if self._stop.is_set():
+        if self.closed or self._stop.is_set():
             return True
         if self._mode == "observation":
             with self._q.mutex:
@@ -528,6 +535,8 @@ class Runtime:
     def _loop(self):
         while True:
             for text, mode, meta in self._next_batch():
+                if self.closed:
+                    return
                 self._stop.clear()                  # a stop applies to what was running
                 for hook in self._clear_hooks:
                     try:

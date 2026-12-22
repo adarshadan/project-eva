@@ -23,7 +23,7 @@ import time
 _LAST = {"text": None, "alternatives": [], "confidence": None, "at": 0.0}
 _lock = threading.Lock()
 SURE = 0.85                      # at or above this the line says nothing about doubt
-SPELLED = re.compile(r"(?<![\w'])((?:[a-z]\s+){2,}[a-z])(?![\w'])", re.I)
+SPELLED = re.compile(r"(?<![\w'])((?:[a-z]\.?\s+){2,}[a-z]\b\.?)(?![\w'])", re.I)      # "w o r d l e", "W. O. R. D. L. E."
 
 
 def note_alternatives(text, alternatives=(), confidence=None):
@@ -33,7 +33,7 @@ def note_alternatives(text, alternatives=(), confidence=None):
 
 
 def spelled_words(text):
-    return ["".join(m.group(1).split()).upper() for m in SPELLED.finditer(str(text or ""))]
+    return ["".join(m.group(1).replace(".", " ").split()).upper() for m in SPELLED.finditer(str(text or ""))]
 
 
 def annotate(text, now=None):
@@ -51,6 +51,12 @@ def annotate(text, now=None):
     spelled = spelled_words(text)
     if spelled:
         parts.append("spelled out: " + ", ".join(spelled))
+    try:
+        from core import names
+        text, changed = names.NAMES.put_right(text)      # "open cloud desktop" -> Claude, a program on this PC
+        parts += [f'"{new}" was heard as "{old}"' for old, new in changed]
+    except Exception:
+        pass
     if not parts:
         return text
     return f"{text}\n[speech-to-text, may be misheard: {'; '.join(parts)}]"

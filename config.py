@@ -21,7 +21,9 @@ NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 # 2026-10-28: NVIDIA stopped serving nemotron-3-super-120b-a12b to this key (404 "Function ... Not found
 # for account"; tools/models_now.py). The 3.5 Super VL model of the same size answers with tool calls and
 # also sees, so one model now does both jobs (Eva 2.0 design: one multimodal model).
-MODEL_ID = "minimaxai/minimax-m3.1-flash"
+# 2026-12-22, the person's choice: Qwen 4 35B-A3B (tools, pictures, 1M context). MiniMax had stopped answering that day
+# and cost 6 s a request; Nemotron 3.5 Super VL answered in 1.5-3 s and stands right behind it.
+MODEL_ID = "qwen/qwen4-35b-a3b"
 
 # Model providers (providers.py). Any model setting here may be "provider:model-id" -- presets:
 # nvidia (default for a bare id), openrouter, openai, groq, together, ollama and lmstudio (local,
@@ -35,7 +37,8 @@ MODEL_ID = "minimaxai/minimax-m3.1-flash"
 # 2026-11-10: a second free provider behind NVIDIA, so one provider being down or rate-limited does not stop
 # her. The "openrouter:" entries are skipped until a key is stored (free, no card: openrouter.ai -> Keys,
 # then set_key.bat OPENROUTER_API_KEY); its free tier is ~200 requests a day, so it is a backup only.
-MODEL_FALLBACKS = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b",
+MODEL_FALLBACKS = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "minimaxai/minimax-m3.1-flash",
+                   "nvidia/nemotron-3-ultra-550b-a55b",
                    "openrouter:nvidia/nemotron-3.5-super-vl:free", "openrouter:thinkingmachines/inkling:free")
 # More OpenAI-compatible endpoints, or a changed preset:
 #   PROVIDERS = {"azure": {"base_url": "https://<name>.openai.azure.com/openai/v1", "key": "AZURE_OPENAI_KEY"}}
@@ -66,7 +69,7 @@ VISION_MASK_OWN_WINDOWS = True
 # Each one's coordinate convention is measured once (vision.py, calibrate).
 # Names from NVIDIA's catalogue; one your key cannot use is skipped by itself.
 VISION_FALLBACK_MODELS = ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",   # the eye until 2026-10-17
-                          "google/gemma-4-31b-it",       # qwen3.5-122b answered 410 Gone (eva.log 2026-10-11 22:59)
+                          "qwen/qwen4-35b-a3b",          # gemma-4-31b answered 410 Gone (eva.log 2026-12-22 13:22)
                           "openrouter:nvidia/nemotron-3.5-super-vl:free",    # the same eye on another host
                           "openrouter:google/gemma-4-31b-it:free")
 # How the vision model's boxes are read: "auto" (measured per model, default),
@@ -463,7 +466,10 @@ POSE_TUNING = {}
 # sentence openings the audio held ("go to the top of the browser and ...", "Anyways, ...") and misheard
 # words ("Centre button", "become that sell", "place value"); canary-1b kept every opening, heard those
 # right, stayed silent on silence (whisper invents "you"), 0.25 s a phrase on the live path vs 0.88 s.
-STT_BACKEND = "nvidia"
+# "own":    NVIDIA's Parakeet run on this PC (stt_own.py). 2026-12-22, the person's 20 kept phrases: Google wrote "cloud
+#            desktop", "model game", "fodal", "model"; this wrote "Claude", "Wordle game", "Fodal", "Wordle", 0.3 s a phrase.
+#            Until it is downloaded (about 620 MB, once): Groq when it has a key, then Google.
+STT_BACKEND = "own"
 STT_NVIDIA_MODEL = "parakeet-tdt-0.6b-v2"   # 2026-12-16: canary-1b is retired (NOT_FOUND on every call)
 STT_NVIDIA_FALLBACK_MODELS = ("whisper-large-v3",)   # tried at once when a model is gone
 STT_EAR = True                      # core/hearing_turns.Ear: who spoke, meant for her or not, joined turns

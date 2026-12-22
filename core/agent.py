@@ -312,6 +312,11 @@ class Agent:
         # is either a harmless guess or an attempt to reach an internal option
         # (focus_window's allow_own, say); neither should run.
         extra = sorted(set(args) - set(tool.params))
+        missing = [r for r in (tool.required or ()) if r not in args]
+        if len(extra) == 1 and len(missing) == 1:       # game_rules(game="Wordle") for name="Wordle": one gap, one value
+            log.info(f"{name}: taking {extra[0]!r} as {missing[0]!r}")
+            args[missing[0]] = args.pop(extra[0])
+            extra = []
         if extra:
             log.warning(f"{name}: dropping undeclared arguments {extra}")
             args = {k: v for k, v in args.items() if k in tool.params}

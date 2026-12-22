@@ -1648,6 +1648,24 @@ class AvatarWidget(QWidget):
         self.interrupt_movement()
         one(times)
 
+    MOONWALK_MS = 3500
+
+    def moonwalk(self, on_result=None):
+        """Sideways to the person, feet walking forward, body gliding back. 2026-12-22: it was danced on the spot,
+        facing the front ("nothing close to a moonwalk"): the glide IS the moonwalk."""
+        if self._body["sitting"]:
+            self.stand_up(animate=False)
+        self.interrupt_movement()
+        left, _, right, _ = _screen_rect()
+        x, span = self.x(), max(140, int(self.width() * 2.6))
+        back = 1 if (right - x - self.width()) > (x - left) else -1        # towards the side with more room
+        to = max(left, min(right - self.width(), x + back * span))
+        self.play("moonwalk", loop=False, on_result=on_result)
+        face = lambda v: self.view.page().runJavaScript(f"if (window.setFacing) setFacing({v});")
+        face(-back)
+        QTimer.singleShot(350, lambda: self._glide_to(to, self.y(), self.MOONWALK_MS - 350,
+                                                      then=lambda: (face(0), self.update_footing()), steady=True))
+
     def watch_video(self, rect):
         """Watch the video in `rect` with the person: never over it -- she
         moves beside it on the taskbar (2026-10-11: she crashed twice while
@@ -1734,10 +1752,10 @@ class AvatarWidget(QWidget):
         self.play("p_land", loop=False)
         self.update_footing()
 
-    def _glide_to(self, x, y, ms, then=None):
-        """A short eased move (sitting down, standing up)."""
+    def _glide_to(self, x, y, ms, then=None, steady=False):
+        """A short eased move (sitting down, standing up); steady: one even speed (the moonwalk)."""
         self._glide = {"from": (self.x(), self.y()), "to": (int(x), int(y)), "start": time.monotonic(),
-                       "ms": max(60, ms), "then": then}
+                       "ms": max(60, ms), "then": then, "steady": steady}
         self._set_render_fps(60)
         self._glide_timer.start(SMOOTH_TICK_MS)
 
@@ -1747,7 +1765,7 @@ class AvatarWidget(QWidget):
             self._glide_timer.stop()
             return
         k = min(1.0, (time.monotonic() - g["start"]) * 1000 / g["ms"])
-        e = k * k * (3 - 2 * k)
+        e = k if g.get("steady") else k * k * (3 - 2 * k)
         (x0, y0), (x1, y1) = g["from"], g["to"]
         self._move_together(round(x0 + (x1 - x0) * e), round(y0 + (y1 - y0) * e))
         if k >= 1.0:

@@ -17,6 +17,7 @@ import speech_recognition as sr
 import config
 import stt_local
 import stt_nvidia
+import stt_own
 import stt_groq
 import tts_local
 import tts_nvidia
@@ -516,6 +517,17 @@ def recognize(recognizer, audio):
     """One place for speech-to-text. NVIDIA (STT_BACKEND "nvidia") or local Phonon when enabled and
     reachable, otherwise Google. Raises sr.UnknownValueError when nothing was understood
     (same contract as recognize_google), so both call sites are unchanged."""
+    if stt_own.enabled():                                # her hearing on this PC (stt_own.py)
+        text = None
+        try:
+            text = stt_own.transcribe(audio.get_raw_data(convert_rate=16000, convert_width=2))
+        except Exception as e:
+            if stt_own.ready():
+                log.warning(f"Her own hearing failed on a phrase ({type(e).__name__}: {str(e)[:120]}) -- asking Google")
+        if text is not None:
+            if not text:
+                raise sr.UnknownValueError()
+            return text
     if stt_nvidia.enabled():                             # NVIDIA's free recognisers (stt_nvidia.py)
         try:
             raw = audio.get_raw_data(convert_rate=16000, convert_width=2)

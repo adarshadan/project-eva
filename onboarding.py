@@ -173,7 +173,9 @@ def privacy(cfg=None):
             rows.append(("A screenshot, only when structure and text are not enough", vhost,
                          "My own windows are masked out; set a local VISION_MODEL_ID to keep it here"))
     stt = str(getattr(cfg, "STT_BACKEND", "google")).lower()
-    if stt == "nvidia":
+    if stt == "own":
+        rows.append(("Your voice", "Stays on this PC", "Until my hearing is downloaded, or if it fails: Google speech recognition"))
+    elif stt == "nvidia":
         rows.append(("Your voice, while the microphone is on", "NVIDIA speech recognition (grpc.nvcf.nvidia.com)",
                      "Mute the mic, or choose 'phonon' (on this PC) in Settings"))
     elif stt == "google":

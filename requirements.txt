@@ -38,3 +38,5 @@ nvidia-riva-client      # speech recognition with NVIDIA's free recognisers (stt
 onnxruntime
 transformers
 supertonic              # her own voice, made on this PC (tts_local.py)
+onnx-asr                # her hearing on this PC: NVIDIA Parakeet (stt_own.py)
+huggingface_hub         # fetches both models once

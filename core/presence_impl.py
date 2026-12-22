@@ -95,7 +95,10 @@ def bind_presence(avatar, run_on_gui_sync, fire_on_gui):
             def on_result(success):
                 box["ok"] = bool(success)
                 done.set()
-            fire_on_gui(lambda: avatar.play(gesture, bool(loop), on_result=on_result))
+            if gesture == "moonwalk" and hasattr(avatar, "moonwalk"):
+                fire_on_gui(lambda: avatar.moonwalk(on_result=on_result))      # she travels backwards, side on
+            else:
+                fire_on_gui(lambda: avatar.play(gesture, bool(loop), on_result=on_result))
             if not done.wait(timeout=3):
                 return {"ok": False, "error": "the animation did not start (the avatar page did not answer)"}
             if not box["ok"]:

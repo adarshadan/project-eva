@@ -56,8 +56,8 @@ SETTINGS = [
     _s("STT_INPUT_DEVICE", "Microphone", "choice", "Speech", live=False,
        choices=["auto", "Headset", "Microphone Array"],
        help="auto: earbuds or a headset when connected, else the Windows default"),
-    _s("STT_BACKEND", "Speech recognition", "choice", "Speech", choices=["google", "nvidia", "phonon"],
-       help="nvidia: NVIDIA's free recognisers with your model key; phonon: on this PC (start_phonon.bat); "
+    _s("STT_BACKEND", "Speech recognition", "choice", "Speech", choices=["own", "google", "nvidia", "phonon"],
+       help="own: NVIDIA Parakeet run on this PC, your voice stays here; nvidia: NVIDIA's free recognisers with your model key; phonon: on this PC (start_phonon.bat); "
             "both fall back to google"),
     _s("STT_NVIDIA_MODEL", "NVIDIA recogniser", "choice", "Speech",
        choices=["parakeet-tdt-0.6b-v2", "whisper-large-v3", "canary-1b"]),

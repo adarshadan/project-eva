@@ -369,7 +369,7 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
     if providers.is_nim(ref) or _CLIENT["c"] is not None:
         # MiniMax and Nemotron on NVIDIA endpoints support granular reasoning budget control.
         # Tunable in config.py (REASONING_EFFORT).
-        kw["extra_body"] = {"reasoning_effort": getattr(_THINK, "effort", None) or config.REASONING_EFFORT}
+        kw["extra_body"] = {"reasoning_effort": providers.effort(ref, getattr(_THINK, "effort", None) or config.REASONING_EFFORT)}
     if not tools:                         # a plain question (planning): no tool list at all
         kw.pop("tools", None)
         kw.pop("tool_choice", None)
@@ -500,7 +500,9 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
         content = ""
 
     reasoning_leak = (_detect_reasoning_leak(content, reasoning_content)
-                      or _looks_like_bare_planning(content))
+                      # Only where words are expected. The operator asks for one JSON object, with a plan in it: two good
+                      # answers were thrown away as "planning notes" in one game (eva.log 2026-12-22 13:24, 13:25).
+                      or (bool(tools) and _looks_like_bare_planning(content)))
     if reasoning_leak:
         log.warning(f"Reasoning leaked into content -- discarding: {content[:300]!r}")
         content = ""
