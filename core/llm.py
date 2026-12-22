@@ -409,7 +409,7 @@ def _call_model(messages: list[dict], system_prompt: str, tools: list, ref: str 
         log.warning(f"Model call cut short: {why} ({reasoning_len} characters of reasoning, "
                     f"{time.monotonic() - started:.0f} s)")
         return {"content": "", "reasoning_content": None, "reasoning_leak": False, "provider_error": False,
-                "tool_calls": [], kind: why}
+                "tool_calls": [], kind: why, "thought": "".join(reasoning_parts)}
 
     # A stop must not wait for the next chunk: while the model composes a long tool call (a
     # 300-word story to type) NOTHING arrives, and "stop" waited 19 s (eva.log 2026-10-17

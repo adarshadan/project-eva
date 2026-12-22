@@ -50,6 +50,7 @@ def install(ctx):
     tray_pause = tray_menu.addAction("Pause Eva", in_thread(toggle_pause))
     menu.stop_requested.connect(in_thread(runtime.stop))
     menu.pause_requested.connect(in_thread(toggle_pause))
+    menu.busy_state = lambda: runtime.agent.busy
     menu.paused_state = lambda: runtime.paused       # also paused by voice ("Eva, resume")
     tray_menu.addSeparator()
 

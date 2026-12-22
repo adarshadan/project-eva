@@ -349,8 +349,8 @@ def parse_action(raw):
 # Enter"). Each action is still checked on the PC from the control list before the next one; the
 # screenshot and the vision model are kept for windows with no structure and for when text gets stuck.
 TEXT_ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll", "wait", "open_url", "open_app", "window",
-                "done", "ask_person", "stuck", "look")
-FINAL = ("done", "ask_person", "stuck", "look")
+                "done", "ask_person", "stuck", "look", "think")
+FINAL = ("done", "ask_person", "stuck", "look", "think")
 BATCH_MAX = 5
 
 
@@ -381,6 +381,8 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         + (f"Text on screen, row by row:\n{texts}\n" if texts else "")
         + (f"{extra}\n" if extra else "")
         + f"\nNumbered controls you can use (x,y = screen pixels):\n{text_marks(obs.get('marks') or [])}\n\n"
+        "Think SHORT. For an ordinary step, answer straight away: do not weigh the format, do not re-derive what is "
+        "listed above, do not worry about steps that are over. The screen as listed now is the truth.\n"
         f"Plan the next 1 to {batch_max} actions you can take on THIS screen without seeing the result in "
         "between, for example: click a field, type, press tab, type, press enter. END the list at the first "
         "action that opens a new page, window, dialog or menu: you will see that result before the next list.\n"
@@ -388,7 +390,7 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         '{"see": "<what is in front now, and whether the last steps worked>", "facts": ["<what you know that '
         'matters for the goal>"], "plan": ["<the steps still left after this list, short>"], "actions": [{"action": '
         '"<click | double_click | right_click | type | key | scroll | wait | open_url | open_app | window | done | '
-        'ask_person | stuck | look>", "mark": <control number, for click/type/scroll>, "find": "<words shown on screen to press when no listed '
+        'ask_person | stuck | look | think>", "mark": <control number, for click/type/scroll>, "find": "<words shown on screen to press when no listed '
         'control has them: the PC finds them by reading the screen>", "text": "<for type>", '
         '"enter": <true to press Enter after typing>, "keys": "<for key, e.g. ctrl+s, enter, tab, esc>", '
         '"times": <for key>, "direction": "<up|down, for scroll>", "url": "<for open_url>", "app": "<for '
@@ -415,7 +417,12 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "words. Never guess a position.\n"
         "- look: you need to SEE the screen (a picture, a chart, a canvas or game, a control that is not "
         "listed). Give it alone; the next step shows you a screenshot.\n"
-        "- done, ask_person, stuck and look stand ALONE in the list. done ONLY when the controls and text above "
+        "- think: the next step is a CHOICE that has to be worked out (a move, a guess, an answer, an amount, which of "
+        "several), not just pressed. Give it alone: you get time to work it out before anything is done.\n"
+        "- facts: write every rule and result the screen has given, part by part, exactly as shown; a part that shows no "
+        "result yet is UNKNOWN, neither good nor bad. Test any choice against ALL of them before you act on it: one that "
+        "breaks a fact is wrong, choose another.\n"
+        "- done, ask_person, stuck, look and think stand ALONE in the list. done ONLY when the controls and text above "
         "SHOW the goal achieved; say what shows it.\n"
         "- If a step did not change the screen, do something DIFFERENT next.\n"
         "- To correct what you typed, press backspace (key) rather than an on-screen Delete button.\n"
@@ -432,6 +439,22 @@ def text_prompt(goal, history, obs, notes=(), ledger=None, extra="", batch_max=B
         "ask_person and say exactly what they need to do.\n"
         "- Never press a button that pays, books, places an order, deletes or sends unless the goal asks for "
         "exactly that; the person is asked to confirm such presses anyway.")
+
+
+def _as_list(x):
+    return list(x) if isinstance(x, list) else ([x] if x else [])
+
+
+def _letters(act):
+    """The text of an action that only types characters where the cursor is: a one-character key, or a type without a
+    target. "" for anything else. Pressed singly they filled the whole list, and the Enter planned after them was cut
+    off (2026-12-22 14:57)."""
+    if act.get("action") == "key" and int(act.get("times") or 1) == 1:
+        k = str(act.get("keys") or "")
+        return k if len(k) == 1 and k.isalnum() else ""
+    if act.get("action") == "type" and act.get("mark") is None and not act.get("enter") and not act.get("find"):
+        return str(act.get("text") or "")
+    return ""
 
 
 def parse_actions(raw, batch_max=BATCH_MAX):
@@ -459,6 +482,12 @@ def parse_actions(raw, batch_max=BATCH_MAX):
             if not out:
                 out.append(it)
             break
+        if out and _letters(out[-1]) and _letters(it):       # c, r, a, n, e pressed one by one are one word typed
+            last = out[-1]
+            last.update(action="type", text=_letters(last) + _letters(it))
+            last.pop("keys", None)
+            last["expect"] = _as_list(last.get("expect")) + _as_list(it.get("expect"))
+            continue
         out.append(it)
         if len(out) >= max(1, int(batch_max or BATCH_MAX)):
             break
@@ -601,6 +630,7 @@ def _checked_after(obs):
     return isinstance(obs, dict) and not obs.get("b64") and obs.get("image") is None and not obs.get("grid")
 
 
+STILL_FOR, STILL_MAX = 0.45, 4.0    # before planning: unchanged for STILL_FOR seconds, waiting at most STILL_MAX
 SETTLE_MAX = 1.2                    # seconds to keep re-reading a screen that has not changed yet after an action
 VISION_OUT_SECONDS = 600            # after the vision model failed twice, skip it this long (any job)
 _VISION_OUT = {"until": 0.0}
@@ -1004,6 +1034,19 @@ class Operator:
                 else:
                     continue
             env, acts = parse_actions(raw, self.batch_max)
+            if acts and acts[0]["action"] == "think":
+                log.info("Operator: this step has to be worked out -- thinking it through")
+                self.calls["text_hard"] = self.calls.get("text_hard", 0) + 1
+                known = "\n".join(f"- {f}" for f in env.get("facts") or [])
+                try:
+                    raw = self.decide_text(prompt_text + (f"\n\nWhat you just read from the screen:\n{known}" if known else "")
+                                           + "\n\nYou asked for time to think; this is it. Do not answer think.", "hard")
+                except Exception as e:
+                    log.info(f"Operator: thinking it through failed ({str(e)[:100]})")
+                    continue
+                more, acts = parse_actions(raw, self.batch_max)
+                env = {**env, **more}
+                acts = [a for a in acts if a["action"] != "think"]
             if acts:
                 return env, acts, ""
             log.info(f"Operator: unreadable {t} reply {str(raw)[:160]!r}")
@@ -1014,7 +1057,7 @@ class Operator:
         fresh control list. Returns the end of the job, or None to go round again."""
         self.executor.assert_idle()                     # no planning while a step is unverified
         extra = ["What exists now (read by code, trust it over your memory):\n" +
-                 "\n".join(f"  - {s}" for s in self.belief.summary()), self.score.line()]
+                 "\n".join(f"  - {s}" for s in self.belief.summary())]
         for n in notes:
             nl = n.lower()
             if any(w in nl for w in ("don't", "do not", "stop", "never", "not on", "avoid", "wrong")):
@@ -1060,7 +1103,7 @@ class Operator:
                 return self._end(False, f"waiting for you: {q}", steps, history, notes, needs_person=q)
             history.append(f"asked the person: {q!r} -- they said: {answer!r}")
             return None
-        planned, now, progress, failed = tobs, tobs, False, False
+        planned, now, progress, failed, after = tobs, tobs, False, False, None
         for a, b in zip(acts, acts[1:]):
             # "click the file name, type list.txt": the text goes into that box, in place of what it holds
             # (2026-12-22 14:41: "shirts.txt" + "eva-lunch-test-2.txt" in one name)
@@ -1222,6 +1265,8 @@ class Operator:
                 now = after
                 break                                   # another window came up: plan for it
             now = after
+        if steps and after is not None and not failed:
+            now = self._until_still(now)
         # the next plan starts from this reading -- unless a step just failed: then read again, so a change that
         # arrived late is seen and the step that caused it is not repeated
         self._fresh = None if failed else (self.belief.seq, now)
@@ -1231,6 +1276,21 @@ class Operator:
         else:
             self._recovering, self._failures = 0, []   # it worked: no review, nothing to avoid
         return None
+
+    def _until_still(self, seen):
+        """The last reading once nothing on screen changes any more. A result that appears piece by piece was read
+        after its first piece, and the next step decided on that (2026-12-22 14:57: one of five results was there)."""
+        waited = 0.0
+        while seen is not None and waited < STILL_MAX:
+            self.sleep(STILL_FOR)
+            waited += STILL_FOR
+            again = self._read_text()
+            if again is None:
+                return seen
+            if again.get("fp") == seen.get("fp") and again.get("window") == seen.get("window"):
+                return again
+            seen = again
+        return seen
 
     def _settled_read(self, before, wait=SETTLE_MAX, every=0.15):
         """The screen after an action, read until it shows a change or the wait is over. Programs update at

@@ -2168,9 +2168,17 @@ class RadialMenu(QWidget):
         # Clicking another program takes focus away: close, like any menu.
         # (A short grace period: Windows can deactivate a window mid-show.)
         if event.type() == QEvent.ActivationChange and self.isVisible() and not self.isActiveWindow() \
-                and time.monotonic() - self._shown_at > 0.3:
+                and time.monotonic() - self._shown_at > 0.3 and not self._busy():
             self.hide()
         super().changeEvent(event)
+
+    def _busy(self):
+        """She is working: her own clicks take the focus away, and the menu closed under the person's hand before
+        "Stop" could be pressed (2026-12-22 14:50). It closes by itself after a while, or at a click."""
+        try:
+            return bool(callable(getattr(self, "busy_state", None)) and self.busy_state())
+        except Exception:
+            return False
 
     def hideEvent(self, event):
         self._autohide.stop()

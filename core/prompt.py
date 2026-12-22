@@ -248,6 +248,13 @@ def build(memory_block: str = "", now=None) -> str:
               f"folder {home}: main.py, core\\, web\\avatar_3d.html and the modules beside them. "
               f"\"Your code\" always means that folder; any other avatar project on this PC is not you. "
               f"Read it there (list_folder, read_file); never search the disk for yourself.")
+    try:
+        from system_tools import shell_folder
+        kept = [f"{n.capitalize()}: {p}" for n in ("documents", "desktop", "downloads", "pictures") if (p := shell_folder(n))]
+        if kept:
+            prompt += "\n\nTHE PERSON'S FOLDERS are here, no need to look them up: " + "; ".join(kept) + "."
+    except Exception:
+        pass
     if memory_block:
         prompt += f"\n\n{memory_block}"
     return prompt

@@ -77,6 +77,10 @@ def is_read_only(argv) -> bool:
         return all(a.startswith(("-", "/")) for a in args)
     if name in _READ_WITH_TARGET:
         return True
+    if name == "echo":
+        return True
+    if name == "cmd":                    # cmd /c echo ... only prints (operators were refused before this point)
+        return len(args) >= 2 and args[0].lower() == "/c" and args[1].lower() in {"echo", "ver", "vol", "dir"}
     if name == "git":
         # `git -c core.pager=...` and `--output=` can execute or write.
         if any(a.startswith(("-c", "--output", "--exec", "--upload-pack")) for a in args):

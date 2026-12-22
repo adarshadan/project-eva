@@ -14,6 +14,7 @@ from core.runtime import Runtime
 def known(tmp_path):
     n = names.Names(path=str(tmp_path / "names.json"))
     n.load(["Claude", "Brave", "File Explorer", "Visual Studio Code", "Notepad"])
+    n.written("Shall I open Wordle for you, or would you like the news?")
     return n
 
 

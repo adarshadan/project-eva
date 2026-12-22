@@ -179,12 +179,13 @@ def test_a_value_is_checked_exactly_and_a_miss_is_a_miss():
     assert verify.check(items, act, a, short, belief)[0] == "missed"
 
 
-def test_the_clipboard_changing_without_eva_is_a_surprise():
+def test_the_clipboard_changing_does_not_stop_the_work():
+    """The person copies things while she works. Pasting what she did not copy is still refused (core/executor.py)."""
     belief = Belief(read_windows=lambda: {}, read_clipboard=lambda: "aaa")
     a = belief.read(obs([mark(1, "button", "Copy")]))
     belief.read_clipboard = lambda: "bbb"
     b = belief.read(obs([mark(1, "button", "Copy")]))
-    assert verify.check([{"change": "unknown"}], {"action": "click", "mark": 1}, a, b, belief)[0] == "surprise"
+    assert verify.check([{"change": "unknown"}], {"action": "click", "mark": 1}, a, b, belief)[0] == "observed"
 
 
 def test_a_window_nobody_predicted_is_a_surprise():

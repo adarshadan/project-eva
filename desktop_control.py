@@ -1877,7 +1877,14 @@ def _verify_typed(text: str, window_handle, before, method: str, verify: bool):
     # full-text match produces false failures. Searched in every value the window holds, not
     # only the one read_window_text chose as its main text.
     probe = _norm_ws(text)[:60]
-    landed = probe and any(probe in _norm_ws(t) for t in [content] + list(after.get("values") or []))
+    shown = [content] + list(after.get("values") or [])
+    landed = probe and any(probe in _norm_ws(t) for t in shown)
+    if not landed:
+        # An app may show what was typed in its own dress: grouped digits, other signs, other quotes. The letters and
+        # digits in their order are the text (2026-12-22 14:49: "did NOT reach the window", typed again on top of itself).
+        core = "".join(ch for ch in text.casefold() if ch.isalnum())[:60]
+        landed = len(core) >= 3 and any(core in "".join(ch for ch in str(t).casefold() if ch.isalnum()) for t in shown) \
+            and not any(core in "".join(ch for ch in str(before or "").casefold() if ch.isalnum()) for _ in (0,))
     grew = len(content) - len(before or "")
     if landed:
         return {"ok": True, "method": method, "verified": True,

@@ -130,7 +130,14 @@ def install(ctx):
     import chat_store
     history = chat_store.ChatHistory()
 
+    from core import names
+    for item in history.recent(400):
+        if item.get("role") == "eva":
+            names.NAMES.written(item.get("text"))
+
     def on_message(role, text, mode=None):
+        if role != "me":
+            names.NAMES.written(text)
         text = chat_store.clean_person_text(text) if role == "me" else text
         if history.add(role, text):
             bridge.fire(lambda: avatar.chat_popup.add_message(role, text))

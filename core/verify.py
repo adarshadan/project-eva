@@ -122,9 +122,9 @@ def check(items: list[dict], act: dict, before: Reading, after: Reading, belief:
     for key, (old, new) in d.values.items():
         if key in belief.verified and key not in targets and new != belief.verified[key]:
             return "harmful", f"'{key.split('|', 1)[1]}' held verified work ({old!r}) and changed to {new!r}", d
-    # surprise: the clipboard changed and Eva did not set it
-    if d.clipboard_changed and after.clipboard != belief.clipboard_set_by_eva:
-        return "surprise", "the clipboard changed and I did not set it", d
+    # The clipboard changing is no surprise: the person copies things while she works, and a click on "Copy" does it too.
+    # It stopped the job and filled her thinking (2026-12-22 14:50). What matters is guarded where it matters: a paste of
+    # anything she did not copy herself is refused before it happens (core/executor.py).
     # surprise: text Eva just typed landed in another field
     if typed_now:
         for key, (old, new) in d.values.items():

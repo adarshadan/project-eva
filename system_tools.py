@@ -108,7 +108,36 @@ def _resolve(path: str) -> str:
     path = os.path.expandvars(os.path.expanduser(path or "~"))
     if not os.path.isabs(path):
         path = os.path.join(os.path.expanduser("~"), path)
-    return os.path.normpath(path)
+    return _where_windows_keeps_it(os.path.normpath(path))
+
+
+_SHELL_FOLDERS = {"documents": "Personal", "desktop": "Desktop", "pictures": "My Pictures", "music": "My Music",
+                  "videos": "My Video", "downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}
+
+
+def shell_folder(name: str):
+    """Where Windows really keeps the person's Documents, Desktop...: OneDrive or another drive may hold them."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            return os.path.normpath(os.path.expandvars(winreg.QueryValueEx(k, _SHELL_FOLDERS[name.lower()])[0]))
+    except (ImportError, OSError, KeyError):
+        return None
+
+
+def _where_windows_keeps_it(path: str) -> str:
+    """C:\\Users\\me\\Documents\\x -> the Documents the person sees. 2026-12-22 14:48: a list was "saved in your
+    Documents folder", in a folder of that name the person never opens. A path that exists as given is left alone."""
+    home = os.path.normpath(os.path.expanduser("~"))
+    rest = os.path.relpath(path, home) if os.path.normcase(path).startswith(os.path.normcase(home) + os.sep) else ""
+    first, _, tail = rest.partition(os.sep)
+    real = shell_folder(first) if first.lower() in _SHELL_FOLDERS else None
+    if not real or os.path.normcase(real) == os.path.normcase(os.path.join(home, first)):
+        return path
+    if tail and os.path.exists(path):
+        return path
+    return os.path.join(real, tail) if tail else real
 
 
 def search_files(query: str, root: str = "~", extensions=None, max_results: int = 20,

@@ -3,7 +3,8 @@
 "Open the cloud desktop" is right English and the wrong thing: there is a program called Claude here. A word that
 SOUNDS like a known name (same consonants, other letters), said where a name belongs ("open ...", "... game"), is put
 right, and the model is told what was heard. Spelled once, learnt for good: "Wardle, W. O. R. D. L. E." teaches the
-name and what it was misheard as (~/.eva/names.json). Nothing else is ever changed.
+name and what it was misheard as (~/.eva/names.json). No name is built in (the person, 2026-12-22: "no logic specific to
+any particular thing"): they come from the programs on this PC, from what she has written herself, and from spelling.
 """
 import difflib
 import json
@@ -15,9 +16,6 @@ from logger import get_logger
 
 log = get_logger(__name__)
 
-# Said everywhere, in no dictionary of a recogniser from years ago. Programs on the PC and spelled words are added.
-COMMON = ("Claude", "Wordle", "ChatGPT", "Gemini", "YouTube", "WhatsApp", "GitHub", "Spotify", "Notion", "Figma",
-          "Sudoku", "Netflix", "Canva", "Telegram", "Discord", "Hotstar", "Quordle", "UiPath", "Ascendion")
 _ASK = r"open|launch|start|run|play|close|quit|focus|show|minimi[sz]e|maximi[sz]e|restore|find|switch to|go to|bring up|meant?|mean|said"
 _THING = r"game|app|application|desktop|window|tab|website|site|program|puzzle|page|code"
 _WORD = re.compile(r"[A-Za-z][A-Za-z']*")
@@ -27,14 +25,17 @@ _AFTER = re.compile(rf"^\W*(?:\w+\W+)?(?:{_THING})\b", re.I)
 
 
 def sound(word: str) -> str:
-    """The consonants as heard: "cloud" and "Claude" are both KLD, "waddle", "wardle" and "Wordle" all WDL."""
+    """The consonants as heard: "cloud", "clot" and "Claude" are all KLT, "waddle", "wardle" and "Wordle" all WDL."""
     w = re.sub(r"[^a-z]", "", str(word or "").lower())
     for a, b in (("ph", "f"), ("ck", "k"), ("qu", "kw"), ("x", "ks"), ("wh", "w"), ("gh", "g")):
         w = w.replace(a, b)
     w = re.sub(r"c(?=[eiy])", "s", w).replace("c", "k").replace("q", "k").replace("z", "s")
     w = re.sub(r"(?<=[aeiouy])r(?=[^aeiouy]|$)", "", w)            # Indian and British English: no r after a vowel
     head = "A" if w[:1] in tuple("aeiou") else ""
-    return head + re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiouy]", "", w)).upper()
+    bones = re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiouy]", "", w))
+    if len(bones) > 1:                                             # the last sound is said soft or hard: clot, cloud
+        bones = bones[:-1] + {"d": "t", "b": "p", "g": "k", "v": "f"}.get(bones[-1], bones[-1])
+    return head + bones.upper()
 
 
 def _path():
@@ -42,11 +43,10 @@ def _path():
 
 
 class Names:
-    def __init__(self, common=COMMON, path=None):
+    def __init__(self, common=(), path=None):
         self.path, self.lock = path, threading.Lock()
         self.words = {w.lower(): w for w in common}         # lower case -> as written
-        # "clot code window", 2026-12-22 14:07; the person's own are added when they spell a word
-        self.learnt, self.misheard = {}, {"clot": "claude", "clod": "claude", "clawed": "claude", "plod": "claude"}                 # spelled by the person; what was heard -> which name
+        self.learnt, self.misheard = {}, {}                 # spelled by the person; what was heard -> which name
         self.loaded = False
 
     # ---- where the names come from ----
@@ -65,13 +65,20 @@ class Names:
                 except (OSError, ValueError):
                     pass
 
+    def written(self, text):
+        """What she wrote herself: a word with a capital in the middle of a sentence is a name, spelled right."""
+        for m in re.finditer(r"(?<=[a-z,] )[A-Z][A-Za-z]{4,}\b", str(text or "")):
+            self.words.setdefault(m.group().lower(), m.group())
+
     def warm(self):
         def work():
+            self.load()
             try:
                 import app_resolver
                 self.load([n for n, _ in app_resolver._start_menu_shortcuts()])
+                self.load([n for n, _ in app_resolver._store_apps()])
             except Exception:
-                self.load()
+                log.info("The programs' names could not be read")
         threading.Thread(target=work, name="eva-names", daemon=True).start()
 
     def _save(self):
@@ -109,7 +116,7 @@ class Names:
         if not 4 <= len(w) <= 20:
             return None
         with self.lock:
-            name = self.words.get(w) or self.learnt.setdefault(w, spelled.capitalize())
+            name = self.learnt.setdefault(w, self.words.get(w) or spelled.capitalize())
             h = heard.lower()
             if h and h != w and difflib.SequenceMatcher(None, h, w).ratio() >= 0.5:
                 self.misheard[h] = w
